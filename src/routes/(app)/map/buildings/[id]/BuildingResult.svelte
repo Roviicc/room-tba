@@ -1,964 +1,790 @@
 <script lang="ts">
-	import Box from '@lucide/svelte/icons/box';
-
-	import { tick } from 'svelte';
-	import EntitySkeleton from '#lib/components/EntitySkeleton.svelte';
-	import EntityEditorField from '#lib/components/editor/EntityEditorField.svelte';
-	import EntityEditorPanel from '#lib/components/editor/EntityEditorPanel.svelte';
-	import EntityEditorPinRow from '#lib/components/editor/EntityEditorPinRow.svelte';
-	import EntityEditorToggle from '#lib/components/editor/EntityEditorToggle.svelte';
-	import MergeEntityPrompt from '#lib/components/editor/MergeEntityPrompt.svelte';
-	import EntityPhotoUpload from '#lib/components/editor/EntityPhotoUpload.svelte';
-	// import BuildingPhoto from './BuildingPhoto.svelte';
-	import MapChromeActionChip from '#lib/components/map-chrome/MapChromeActionChip.svelte';
-	import {
-		CR_FACILITIES,
-		crFacilityLabel,
-		sanitizeCrFacilities
-	} from '#lib/constants/map/cr-facilities.js';
-	import {
-		getAppActions,
-		getAppData,
-		getModalStore,
-		getSearchInfo,
-		getToast
-	} from '#lib/utils/context.js';
-	import {
-		clearEntityContributorDraft,
-		readEntityContributorDraft,
-		scheduleEntityContributorDraftSave
-	} from '#lib/utils/contributor-drafts.js';
-	import {
-		entityEditorSavedMessage,
-		fieldSaveActionLabel
-	} from '#lib/utils/editor/field-action-label.js';
-	import { handlePersistEntityResult } from '#lib/utils/editor/handle-persist-result.js';
-	import {
-		checkLocalBuildingRoom,
-		getLocalBuildingRooms,
-		syncBuildingRooms
-	} from '#lib/utils/local/data/sync.js';
-	import {
-		fetchEntityRoomsRemote,
-		fetchRoomClassCounts,
-		getBuildingRooms
-	} from '#lib/utils/local/data/utils.js';
-	import {
-		getStoredProposalForEntity,
-		mergeEntityRecord,
-		persistEntityChange
-	} from '#lib/utils/proposals/client.js';
-	import { normalizeEntityPhotos, type EntityPhoto } from '#lib/utils/entity/entity-photos.js';
-	import type { Building, Room } from '#lib/utils/types.d.ts';
-	import ResultDisplay from '#lib/components/entity/ResultDisplay.svelte';
-	// import EntityLastUpdated from '#lib/components/EntityLastUpdated.svelte';
-	// import EntityStreetAddress from '#lib/components/entity/EntityStreetAddress.svelte';
-	// import BuildingPhoto from '#lib/components/entity/BuildingPhoto.svelte';
-	// import EntityDirectionsChip from '#lib/components/entity/EntityDirectionsChip.svelte';
-	// import EntityGoogleMapsLink from '#lib/components/entity/EntityGoogleMapsLink.svelte';
-	// import EntityShareCopyLink from '#lib/components/entity/EntityShareCopyLink.svelte';
-	import { getOrgsByBuildingId } from '#lib/functions/organizations.remote.js';
-	import { getGithubContributors } from '#lib/functions/analytics.remote.js';
-	import EntityDirectionsChip from '#lib/components/entity/EntityDirectionsChip.svelte';
-	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { untrack, tick } from 'svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import Box from '@lucide/svelte/icons/box';
+	import Printer from '@lucide/svelte/icons/printer';
+	import LineIcon from '#lib/components/map-chrome/LineIcon.svelte';
+	import { MAPTILER_COPYRIGHT_URL, OSM_COPYRIGHT_URL } from '#lib/constants/data-license.js';
+	import BuildingPhoto from '#lib/components/entity/BuildingPhoto.svelte';
+	import EntityStreetAddress from '#lib/components/entity/EntityStreetAddress.svelte';
 	import EntityLastUpdated from '#lib/components/new/EntityLastUpdated.svelte';
+	import { crFacilityLabel, sanitizeCrFacilities } from '#lib/constants/map/cr-facilities.js';
 	import type { getBuildingById } from '#lib/functions/buildings.remote.js';
-	import ResultActions from '#lib/components/new/ResultActions.svelte';
+	import { getOrgsByBuildingId } from '#lib/functions/organizations.remote.js';
+	import { getRoomsByBuildingId } from '#lib/functions/rooms.remote.js';
+	import {
+		getMapStore,
+		getMapTypeStore,
+		getModalStore,
+		getSavedPlacesStore,
+		getSearchInfo,
+		getTermStore,
+		getToast,
+		getUserLocation
+	} from '#lib/utils/context.js';
+	import { copyTextToClipboard } from '#lib/utils/clipboard.js';
+	import { getGoogleMapsPinUrl } from '#lib/utils/google-maps-links.js';
+	import { getTransitMapPath } from '#lib/utils/route/route-links.js';
 	import BuildingRooms from './BuildingRooms.svelte';
-	import SuggestEditButton from '#lib/components/new/SuggestEditButton.svelte';
-	// // import EntityDirectionsChip from './EntityDirectionsChip.svelte';
-	// import EntityGoogleMapsLink from './EntityGoogleMapsLink.svelte';
-	// import EntityShareCopyLink from './EntityShareCopyLink.svelte';
-	// import EntityStreetAddress from './EntityStreetAddress.svelte';
-	// import ResultDisplay from './ResultDisplay.svelte';
 
-	interface Props {
-		building: Awaited<ReturnType<typeof getBuildingById>>;
-	}
+	const { building }: { building: Awaited<ReturnType<typeof getBuildingById>> } = $props();
+	const map = getMapStore();
+	const mapType = getMapTypeStore();
+	const search = getSearchInfo();
+	const savedPlaces = getSavedPlacesStore();
+	const modal = getModalStore();
+	const termStore = getTermStore();
+	const toast = getToast();
+	const location = getUserLocation();
+	const phone = new MediaQuery('(max-width:639px)');
+	const reducedMotion = new MediaQuery('(prefers-reduced-motion:reduce)');
+	const tabs = ['Overview', 'Rooms', 'Photos'] as const;
+	type Tab = (typeof tabs)[number];
+	let tab = $state<Tab>('Overview');
+	let collapsed = $state(false);
+	let sheet: HTMLElement;
+	let dialog: HTMLDialogElement;
+	let startY = 0;
+	let dragged = false;
+	let counts = $state.raw<Map<number, number> | null>(null);
+	const rooms = $derived(getRoomsByBuildingId(building.id));
+	const orgs = $derived(getOrgsByBuildingId(building.id));
+	const facilities = $derived(sanitizeCrFacilities(building.crFacilities));
+	const total = $derived(counts && [...counts.values()].reduce((a, c) => a + c, 0));
+	const name = $derived(building.buildingName);
+	const coords = $derived(building.lat + ', ' + building.lon);
+	const pin = $derived(getGoogleMapsPinUrl(building.lat, building.lon, name));
+	const directions = $derived(
+		resolve('map/directions') +
+			'?' +
+			new URLSearchParams({ to: building.lat + ',' + building.lon, name })
+	);
+	const saved = $derived(savedPlaces.isSaved(page.url.pathname));
 
-	// Reverse-lookup: orgs and offices housed in this building.
-
-	// function openOrg(name: string) {
-	// 	searchInfo.updateQuery({
-	// 		category: 'organization',
-	// 		type: 'result',
-	// 		value: name
-	// 	});
-	// 	searchInfo.inputValue = name;
-	// }
-	// const buildingShareUrl = $derived(building ? getBuildingShareUrl(building.buildingName) : '');
-	// const hasMapPin = $derived(Boolean(building?.lat && building?.lon));
-	// const pinProposalActive = $derived(
-	// 	building ? mapProposalStore.allowsKey(`building:${building.id}`) : false
-	// );
-
-	// let classCounts = $state<Map<number, number> | null>(null);
-
-	// A building can be both: the stored admin flag AND a class venue (it has
-	// rooms hosting classes this term). Surface both roles in the badge.
-	// const hostsClasses = $derived.by(() => {
-	// 	if (!classCounts) return false;
-	// 	for (const count of classCounts.values()) if (count > 0) return true;
-	// 	return false;
-	// });
-	// const buildingTypeLabel = $derived.by(() => {
-	// 	const isAdmin = building?.buildingType === 'admin';
-	// 	if (isAdmin && hostsClasses) return 'Administrative · Class venue';
-	// 	return isAdmin ? 'Administrative' : 'Class building';
-	// });
-
-	// let draftBuildingId = $state<number | null>(null);
-	// let draftVersion = $state<number | null>(null);
-	// let nameDraft = $state('');
-	// let directionsDraft = $state('');
-	// let typeDraft = $state<Building['buildingType']>('non-admin');
-	// let photosDraft = $state<EntityPhoto[]>([]);
-	// let crFacilitiesDraft = $state<string[]>([]);
-	// let savingField = $state<BuildingEditableField | null>(null);
-	// let savedField = $state<BuildingEditableField | null>(null);
-	// let fieldError = $state<string | null>(null);
-	// let submitterNameDraft = $state('');
-	// let proposalStatus = $state<string | null>(null);
-	// let activeProposalId = $state<number | null>(null);
-	// let mergePrompt = $state<{
-	// 	candidate: Building;
-	// 	attemptedName: string;
-	// 	sourceVersion: number;
-	// } | null>(null);
-	// let mergingEntity = $state(false);
-
-	// const canPublish = $derived(adminAuthStore.canPublish);
-
-	// const fieldLabels: Record<BuildingEditableField, string> = {
-	// 	buildingName: 'Building name',
-	// 	directions: 'Building directions',
-	// 	buildingType: 'Building type',
-	// 	photos: 'Building photos',
-	// 	crFacilities: 'CR facilities'
-	// };
-
-	// Room list must reload when the selected building changes (search result,
-	// pin, breadcrumb). BuildingResult is not remounted on switch, so onMount
-	// would only fire once and leave a stale list. Key the load on building id
-	// and discard in-flight fetches from a previous selection (#340).
-
-	/* $effect(() => {
-		let roomLoadGeneration = 0;
-		let lastRoomLoadId: number | null = null;
-		const id = building?.id;
-		if (id == null) {
-			buildingRooms = null;
-			lastRoomLoadId = null;
-			return;
-		}
-		if (id !== lastRoomLoadId) {
-			buildingRooms = null;
-			lastRoomLoadId = id;
-		}
-		const gen = ++roomLoadGeneration;
-		void (async () => {
-			const local = (await getLocalBuildingRooms(id)) ?? [];
-			if (gen === roomLoadGeneration && local.length > 0) {
-				buildingRooms = local;
-			}
-
-			const buildingChecker = await checkLocalBuildingRoom(id);
-			const rooms = await getBuildingRooms(buildingChecker, id);
-			if (gen !== roomLoadGeneration) return;
-			buildingRooms = rooms;
-			await syncBuildingRooms(buildingChecker, id, rooms);
-
-			if (!buildingChecker && local.length > 0) {
-				try {
-					const remote = await fetchEntityRoomsRemote('building', id);
-					if (gen !== roomLoadGeneration || remote.length === 0) return;
-					buildingRooms = remote;
-					await syncBuildingRooms(false, id, remote);
-				} catch {
-					// Keep cached rows when background refresh fails.
-				}
-			}
-		})();
-	}); 
-
-	let classCountGeneration = 0;
-	let lastClassCountKey: string | null = null;
-		$effect(() => {
-		const id = building?.id;
-		const termId = termStore.activeTermId;
-		if (id == null) {
-			classCounts = null;
-			lastClassCountKey = null;
-			return;
-		}
-		// Stale counts from the previous building (or term) would drive the
-		// hostsClasses badge and per-room chips until the new fetch lands —
-		// reset so they fall back to their no-data states in the meantime.
-		const key = `${id}:${termId ?? ''}`;
-		if (key !== lastClassCountKey) {
-			classCounts = null;
-			lastClassCountKey = key;
-		}
-		const gen = ++classCountGeneration;
-		void (async () => {
-			const counts = await fetchRoomClassCounts('building', id, termId ?? undefined);
-			if (gen !== classCountGeneration) return;
-			classCounts = counts;
-		})();
+	$effect(() => {
+		const path = page.url.pathname;
+		const value = name;
+		untrack(() => {
+			savedPlaces.record(path, value);
+			search.updateQuery({ category: 'building', type: 'result', value });
+		});
 	});
 
-	function applyAutoEditIntent() {
-		const raw = sessionStorage.getItem('room-tba:auto-edit');
-		if (!raw || !building) return;
+	// One grouped request per term. Unavailable counts are distinct from zero classes.
+	$effect(() => {
+		const term = termStore.activeTermId;
+		counts = null;
+		if (term == null) return;
+		const controller = new AbortController();
+		const params = new URLSearchParams({ building_id: String(building.id), term_id: String(term) });
+		fetch('/api/rooms/class-counts?' + params, { signal: controller.signal })
+			.then(async (response) => {
+				if (!response.ok) return;
+				const result: { success: boolean; data: { roomId: number; count: number }[] } =
+					await response.json();
+				if (result.success && !controller.signal.aborted)
+					counts = new Map(result.data.map((row) => [row.roomId, row.count]));
+			})
+			.catch(() => {
+				/* Keep browsing available offline. */
+			});
+		return () => controller.abort();
+	});
+
+	// Keep the selected pin in the visible portion of the map without changing
+	// the map's persistent camera padding for the next route.
+	function center(tilt = false, instant = false) {
+		const rect = sheet.getBoundingClientRect();
+		const offset: [number, number] = phone.current
+			? [0, (rect.top - window.innerHeight) / 2 - 18]
+			: [rect.right / 2, 0];
+		map.flyTo({
+			center: [building.lon, building.lat],
+			offset,
+			padding: { top: 0, left: 0, right: 0, bottom: 0 },
+			duration: reducedMotion.current || instant ? 0 : 400,
+			...(tilt ? { pitch: 55, zoom: 18 } : {})
+		});
+	}
+
+	$effect(() => {
+		if (!map.isMapReady()) return;
+		if (!phone.current) collapsed = false;
+		const frame = requestAnimationFrame(() => center());
+		// A virtual keyboard can resize the visual viewport before the map canvas.
+		// Move the pin once both the canvas and the panel have settled.
+		let timer: ReturnType<typeof setTimeout>;
+		const resize = () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => center(false, true), 150);
+		};
+		window.addEventListener('resize', resize);
+		window.visualViewport?.addEventListener('resize', resize);
+		return () => {
+			clearTimeout(timer);
+			cancelAnimationFrame(frame);
+			window.removeEventListener('resize', resize);
+			window.visualViewport?.removeEventListener('resize', resize);
+		};
+	});
+
+	// If input blur expands the header between pointer down and click, the
+	// touched link moves out from under the pointer and the click is lost.
+	function keepSearchFocus(event: MouseEvent) {
+		if (!phone.current || !sheet.querySelector('.room-search input:focus')) return;
+		if (event.target instanceof Element && event.target.closest('a,button,summary')) {
+			event.preventDefault();
+		}
+	}
+
+	async function select(next: Tab) {
+		tab = next;
+		collapsed = false;
+		await tick();
+		sheet.scrollTop = 0;
+		if (reducedMotion.current) center();
+	}
+
+	function moveTab(event: KeyboardEvent, index: number) {
+		const target = (
+			{ ArrowRight: (index + 1) % 3, ArrowLeft: (index + 2) % 3, Home: 0, End: 2 } as Record<
+				string,
+				number
+			>
+		)[event.key];
+		if (target == null) return;
+		event.preventDefault();
+		select(tabs[target]);
+		sheet.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
+	}
+
+	function save() {
+		const nowSaved = savedPlaces.toggle(page.url.pathname, name);
+		toast.show(nowSaved ? 'Saved' : 'Removed from Saved', 'success');
+	}
+
+	async function copy(value: string, message: string) {
 		try {
-			const intent = JSON.parse(raw) as {
-				entity?: string;
-				field?: string;
-				buildingName?: string;
-			};
-			if (
-				intent.entity !== 'building' ||
-				intent.field !== 'directions' ||
-				intent.buildingName !== building.buildingName
-			) {
-				return;
-			}
-			sessionStorage.removeItem('room-tba:auto-edit');
-			editing = true;
-			void tick().then(() => document.getElementById('building-directions-editor')?.focus());
+			await copyTextToClipboard(value);
+			toast.show(message, 'success');
 		} catch {
-			sessionStorage.removeItem('room-tba:auto-edit');
+			toast.show('Couldn’t copy to clipboard', 'error');
 		}
+	}
+
+	async function share() {
+		if (navigator.share) {
+			try {
+				await navigator.share({ title: name, url: page.url.href });
+				return;
+			} catch (error) {
+				if (error instanceof Error && error.name === 'AbortError') return;
+			}
+		}
+		await copy(page.url.href, 'Link copied');
 	}
 
 	$effect(() => {
-		if (building) applyAutoEditIntent();
+		if (modal.open) dialog?.close();
 	});
 
-	$effect(() => {
-		const current = building;
-		if (!current) return;
-		if (draftBuildingId === current.id && draftVersion === current.version) {
-			return;
-		}
-
-		nameDraft = current.buildingName;
-		directionsDraft = current.directions ?? '';
-		photosDraft =
-			current.photos && current.photos.length > 0
-				? [...current.photos]
-				: current.imageUrl
-					? [
-							{
-								url: current.imageUrl,
-								attributionName: null,
-								attributionProfileUrl: null
-							}
-						]
-					: [];
-		crFacilitiesDraft = sanitizeCrFacilities(current.crFacilities);
-		savedField = null;
-		fieldError = null;
-		mergePrompt = null;
-		proposalStatus = null;
-		const stored = getStoredProposalForEntity('building', current.id);
-		activeProposalId = stored?.id ?? null;
-		if (stored) proposalStatus = stored.status;
-
-		if (!canPublish) {
-			const saved = readEntityContributorDraft('building', current.id);
-			if (saved) {
-				if (typeof saved.fields.nameDraft === 'string') {
-					nameDraft = saved.fields.nameDraft;
-				}
-				if (typeof saved.fields.directionsDraft === 'string') {
-					directionsDraft = saved.fields.directionsDraft;
-				}
-				if (saved.fields.typeDraft === 'admin' || saved.fields.typeDraft === 'non-admin') {
-					typeDraft = saved.fields.typeDraft;
-					photosDraft = normalizeEntityPhotos(saved.fields.photosDraft);
-				}
-			}
-		}
-	});
-
-	$effect(() => {
-		if (canPublish || !editing || !building) return;
-		scheduleEntityContributorDraftSave('building', building.id, () => ({
-			editing: true,
-			fields: { nameDraft, directionsDraft, typeDraft, photosDraft }
-		}));
-	});
-
-	function fieldLabel(field: BuildingEditableField) {
-		return fieldLabels[field];
+	function suggest() {
+		dialog.close();
+		modal.openModal('modify-suggestion', {
+			id: building.id,
+			version: building.version,
+			buildingName: name,
+			directions: building.directions ?? ''
+		});
 	}
-
-	function enablePinProposal() {
-		const current = building;
-		if (!current?.lat || !current.lon) return;
-		mapProposalStore.enable(
-			{
-				type: 'building',
-				id: current.id,
-				label: current.buildingName,
-				version: current.version
-			},
-			submitterNameDraft,
-			activeProposalId
-		);
-		toastStore.show(
-			`Drag the ${current.buildingName} pin on the map, then release to submit.`,
-			'info'
-		);
-	}
-
-	function syncBuildingFromServer(updated: Building) {
-		// appActions.upsertBuilding(updated);
-		// searchInfo.hydrateQuery({
-		// 	type: 'result',
-		// 	category: 'building',
-		// 	value: updated.buildingName
-		// });
-	}
-
-	async function saveField(field: BuildingEditableField) {
-		const current = building;
-		if (!current) return;
-
-		const body: {
-			version: number;
-			buildingName?: string;
-			directions?: string;
-			buildingType?: Building['buildingType'];
-			photoUrls?: string[];
-			crFacilities?: string[];
-		} = { version: current.version };
-
-		if (field === 'buildingName') {
-			const trimmedName = nameDraft.trim();
-			if (trimmedName.length === 0) {
-				fieldError = `${current.buildingName} name can't be empty.`;
-				return;
-			}
-			body.buildingName = trimmedName;
-		} else if (field === 'directions') {
-			body.directions = directionsDraft.trim();
-		} else if (field === 'buildingType') {
-			body.buildingType = typeDraft;
-		} else if (field === 'photos') {
-			body.photoUrls = photosDraft.map((photo) => photo.url);
-		} else if (field === 'crFacilities') {
-			body.crFacilities = sanitizeCrFacilities(crFacilitiesDraft);
-		}
-
-		savingField = field;
-		savedField = null;
-		fieldError = null;
-
-		try {
-			const { version: _version, ...patch } = body;
-			const result = await persistEntityChange({
-				entityType: 'building',
-				entityId: current.id,
-				baseVersion: current.version,
-				patch,
-				entityLabel: current.buildingName,
-				canPublish,
-				submitterName: adminAuthStore.displayName ?? adminAuthStore.username ?? submitterNameDraft,
-				proposalId: activeProposalId
-			});
-
-			const outcome = handlePersistEntityResult<Building>(result, {
-				syncFromServer: syncBuildingFromServer,
-				fallbackError: `${current.buildingName} ${fieldLabel(field)} couldn't be saved.`
-			});
-
-			if (outcome.error) {
-				if (outcome.mergeCandidate && field === 'buildingName') {
-					mergePrompt = {
-						candidate: outcome.mergeCandidate as Building,
-						attemptedName: outcome.attemptedName ?? nameDraft.trim(),
-						sourceVersion: current.version
-					};
-					fieldError = null;
-					return;
-				}
-				fieldError = outcome.error;
-				return;
-			}
-
-			if (outcome.published) {
-				savedField = field;
-				setTimeout(() => {
-					if (savedField === field) savedField = null;
-				}, 1800);
-				return;
-			}
-
-			if (outcome.proposal) {
-				activeProposalId = outcome.proposal.id;
-				proposalStatus = outcome.proposal.status;
-				clearEntityContributorDraft('building', current.id);
-				savedField = field;
-				toastStore.show(`Suggestion for ${current.buildingName} submitted for review.`, 'success');
-			}
-		} catch (error) {
-			const reason = error instanceof Error ? error.message : 'Network error';
-			fieldError = `${current.buildingName} ${fieldLabel(field)} failed to save (${reason}).`;
-		} finally {
-			savingField = null;
-		}
-	}
-
-	function dismissMergePrompt() {
-		mergePrompt = null;
-		const current = building;
-		if (current) nameDraft = current.buildingName;
-	}
-
-	async function confirmBuildingMerge() {
-		const current = building;
-		if (!current || !mergePrompt) return;
-
-		mergingEntity = true;
-		fieldError = null;
-
-		try {
-			const result = await mergeEntityRecord({
-				entityType: 'building',
-				sourceId: current.id,
-				targetId: mergePrompt.candidate.id,
-				sourceVersion: mergePrompt.sourceVersion,
-				preferredName: mergePrompt.attemptedName
-			});
-
-			if (!result.ok) {
-				if (result.latest) syncBuildingFromServer(result.latest as Building);
-				fieldError =
-					result.error ??
-					`${current.buildingName} couldn't be merged into ${mergePrompt.candidate.buildingName}.`;
-				return;
-			}
-
-			if (result.entity) {
-				syncBuildingFromServer(result.entity as Building);
-				toastStore.show(
-					`Merged ${current.buildingName} into ${mergePrompt.candidate.buildingName}.`,
-					'success'
-				);
-			}
-			mergePrompt = null;
-			editing = false;
-		} catch (error) {
-			const reason = error instanceof Error ? error.message : 'Network error';
-			fieldError = `${current.buildingName} merge failed (${reason}).`;
-		} finally {
-			mergingEntity = false;
-		}
-	}
-
-	const crFacilitiesChanged = $derived.by(() => {
-		const current = building;
-		if (!current) return false;
-		return (
-			sanitizeCrFacilities(crFacilitiesDraft).join('|') !==
-			sanitizeCrFacilities(current.crFacilities).join('|')
-		);
-	});
-
-	function toggleCrFacility(slug: string) {
-		crFacilitiesDraft = crFacilitiesDraft.includes(slug)
-			? crFacilitiesDraft.filter((item) => item !== slug)
-			: [...crFacilitiesDraft, slug];
-	}
-
-	function existingPhotoUrls(current: Building) {
-		return current.photos && current.photos.length > 0
-			? current.photos.map((photo) => photo.url)
-			: current.imageUrl
-				? [current.imageUrl]
-				: [];
-	}
-
-	const photosUnchanged = $derived.by(() => {
-		const current = building;
-		if (!current) return true;
-		const existing = existingPhotoUrls(current);
-		const draftUrls = photosDraft.map((photo) => photo.url);
-		return (
-			draftUrls.length === existing.length &&
-			draftUrls.every((url, index) => url === existing[index])
-		);
-	});
-	const allFieldsUnchanged = $derived.by(() => {
-		const current = building;
-		if (!current) return true;
-		return (
-			nameDraft.trim() === current.buildingName &&
-			directionsDraft.trim() === (current.directions ?? '') &&
-			typeDraft === current.buildingType &&
-			photosUnchanged &&
-			!crFacilitiesChanged
-		);
-	});
-
-	async function submitAllChanges() {
-		const current = building;
-		if (!current || allFieldsUnchanged) return;
-
-		const patch: Record<string, unknown> = {};
-		if (nameDraft.trim() !== current.buildingName) {
-			const trimmedName = nameDraft.trim();
-			if (trimmedName.length === 0) {
-				fieldError = `${current.buildingName} name can't be empty.`;
-				return;
-			}
-			patch.buildingName = trimmedName;
-		}
-		if (directionsDraft.trim() !== (current.directions ?? '')) {
-			patch.directions = directionsDraft.trim();
-		}
-		if (typeDraft !== current.buildingType) {
-			patch.buildingType = typeDraft;
-		}
-		if (!photosUnchanged) {
-			patch.photoUrls = photosDraft.map((photo) => photo.url);
-		}
-		if (crFacilitiesChanged) {
-			patch.crFacilities = sanitizeCrFacilities(crFacilitiesDraft);
-		}
-
-		savingField = 'buildingName' as BuildingEditableField;
-		savedField = null;
-		fieldError = null;
-
-		try {
-			const result = await persistEntityChange({
-				entityType: 'building',
-				entityId: current.id,
-				baseVersion: current.version,
-				patch,
-				entityLabel: current.buildingName,
-				canPublish,
-				submitterName: adminAuthStore.displayName ?? adminAuthStore.username ?? submitterNameDraft,
-				proposalId: activeProposalId
-			});
-
-			const outcome = handlePersistEntityResult<Building>(result, {
-				syncFromServer: syncBuildingFromServer,
-				fallbackError: `${current.buildingName} couldn't be saved.`
-			});
-
-			if (outcome.error) {
-				fieldError = outcome.error;
-				return;
-			}
-
-			if (outcome.published) {
-				savedField = 'buildingName' as BuildingEditableField;
-				setTimeout(() => {
-					if (savedField === 'buildingName') savedField = null;
-				}, 1800);
-				return;
-			}
-
-			if (outcome.proposal) {
-				activeProposalId = outcome.proposal.id;
-				proposalStatus = outcome.proposal.status;
-				clearEntityContributorDraft('building', current.id);
-				savedField = 'buildingName' as BuildingEditableField;
-				toastStore.show(`Suggestion for ${current.buildingName} submitted for review.`, 'success');
-			}
-		} catch (error) {
-			const reason = error instanceof Error ? error.message : 'Network error';
-			fieldError = `${current.buildingName} failed to save (${reason}).`;
-		} finally {
-			savingField = null;
-		}
-	}
-	*/
-
-	// Class counts per room for the active term, batched in one request so the
-	// room list preview doesn't fire N+1 /api/classes calls (#342). Re-fetches
-	// when the building or the active term changes; null while loading/offline.
-
-	const { building }: Props = $props();
-	const toastStore = getToast();
-	const modalStore = getModalStore();
-
-	// let editing = $state(false);
-	// const githubContributors = $derived(await getGithubContributors());
-	// $inspect(githubContributors);
-	const orgsPromise = $derived(getOrgsByBuildingId(building.id));
-	const buildingTypeLabel = $derived.by(() => {
-		const isAdmin = building.buildingType === 'admin';
-		if (isAdmin) /* && hostsClasses */ return 'Administrative · Class venue';
-		return isAdmin ? 'Administrative' : 'Class building';
-	});
-	const hasMapPin = $derived(Boolean(building.lat && building.lon));
 </script>
 
-{#key building}
-	{#if building.imageUrl}
-		<img src={building.imageUrl} alt={building.buildingName} />
+<div class="credits">
+	© Room TBA · <a href={OSM_COPYRIGHT_URL} target="_blank" rel="noopener noreferrer"
+		>© OpenStreetMap contributors</a
+	>
+	{#if mapType.type === 'satellite'}
+		/ <a href={MAPTILER_COPYRIGHT_URL} target="_blank" rel="noopener noreferrer">© MapTiler</a>
+	{:else}
+		/ <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>
 	{/if}
-	<div class="flex flex-col gap-3 p-6">
-		<header class="flex flex-col">
-			<h2 class="text-2xl font-semibold">{building.buildingName}</h2>
-			<span class="text-sm text-neutral-700">{buildingTypeLabel}</span>
-		</header>
-		<ResultActions data={building} name={building.buildingName} />
-
-		<section class="entity-directions" aria-label="Directions">
-			<div class="entity-directions__segment">
-				{#if hasMapPin}
-					<!-- <EntityStreetAddress lat={building.lat ?? 0} lon={building.lon ?? 0} /> -->
-				{/if}
-				{#if building.directions}
-					<p class="text-sm text-neutral-800">{building.directions}</p>
-				{:else}
-					<p class="entity-directions__empty">
-						No directions yet. <span
-							onclick={() => {
-								/* Some suggestion panel logic */
-							}}>Add one?</span
-						>
-					</p>
-				{/if}
-			</div>
-			<EntityLastUpdated
-				updatedAt={building.updatedAt}
-				lastEditedBy={building.lastEditedBy}
-				entityType="building"
-				entityId={building.id}
-				entityName={building.buildingName}
-			/>
-		</section>
-		{#if sanitizeCrFacilities(building.crFacilities).length > 0}
-			<section class="building-cr" aria-label="CR facilities">
-				<h3 class="font-semibold">CR facilities</h3>
-				<div class="flex flex-wrap gap-2">
-					{#each sanitizeCrFacilities(building.crFacilities) as slug (slug)}
-						<span class="rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700"
-							>{crFacilityLabel(slug)}</span
-						>
-					{/each}
-				</div>
-			</section>
-		{/if}
-		<!-- {#if editing}
-			<section
-				class="entity-editor"
-				aria-label={canPublish ? 'Edit building details' : 'Suggest building edits'}
-			>
-				<EntityEditorPanel
-					{canPublish}
-					showSubmitterName={!canPublish && !adminAuthStore.isLoggedIn}
-					submitterNameId="building-submitter-name"
-					historyEntity={building
-						? {
-								entityType: 'building',
-								entityId: building.id,
-								version: building.version
-							}
-						: null}
-					bind:submitterName={submitterNameDraft}
-					{proposalStatus}
-					{activeProposalId}
-					onWithdrawn={() => {
-						activeProposalId = null;
-						proposalStatus = null;
-					}}
-					onsubmit={submitAllChanges}
-					submitting={savingField !== null}
-					submitDisabled={allFieldsUnchanged}
-					successMessage={savedField
-						? entityEditorSavedMessage({
-								canPublish,
-								savedFieldLabel: fieldLabel(savedField)
-							})
-						: null}
-					errorMessage={fieldError}
+</div>
+<section
+	class="building-sheet"
+	class:expanded={tab === 'Rooms'}
+	class:collapsed
+	bind:this={sheet}
+	aria-label={name}
+	onmousedowncapture={keepSearchFocus}
+	ontransitionend={(e) => {
+		if (e.target === sheet && e.propertyName === 'height') center();
+	}}
+>
+	<button
+		class="handle"
+		aria-label={collapsed ? 'Expand building details' : 'Collapse building details'}
+		aria-expanded={!collapsed}
+		onpointerdown={(e) => {
+			startY = e.clientY;
+			dragged = false;
+			e.currentTarget.setPointerCapture(e.pointerId);
+		}}
+		onpointerup={(e) => {
+			const delta = e.clientY - startY;
+			dragged = Math.abs(delta) > 16;
+			if (dragged) collapsed = delta > 0;
+		}}
+		onclick={(e) => {
+			if (!dragged || !e.detail) collapsed = !collapsed;
+		}}
+	>
+	</button>
+	<a class="back" href={resolve('map/buildings')}
+		><LineIcon name="Back" size={16} />Back to buildings</a
+	>
+	<header>
+		<h2>{name}</h2>
+		<button class="circle share" onclick={share} aria-label="Share building"
+			><LineIcon name="Share" /></button
+		>
+		<a class="circle" href={resolve('map')} aria-label="Close building details"
+			><LineIcon name="Close" /></a
+		>
+	</header>
+	<div class="facts">
+		<span>{building.buildingType === 'admin' ? 'Administrative' : 'Class building'}</span>
+		{#if rooms.current}<span
+				>{rooms.current.length} {rooms.current.length === 1 ? 'room' : 'rooms'}</span
+			>{/if}
+		{#if total != null}<span>{total} {total === 1 ? 'class' : 'classes'}</span>{/if}
+	</div>
+	{#if !collapsed}
+		<div class="controls">
+			<div class="actions">
+				<a href={directions} onclick={() => location.requestLocation()}
+					><span><LineIcon name="Directions" /></span>Directions</a
 				>
-					<EntityEditorField
-						label="Building name"
-						inputId="building-name-editor"
-						{canPublish}
-						disabled={savingField !== null}
-						fieldSaving={savingField === 'buildingName'}
-						unchanged={nameDraft.trim() === building.buildingName}
-						onsave={() => saveField('buildingName')}
+				<button onclick={save} aria-pressed={saved}
+					><span><LineIcon name={saved ? 'Check' : 'Bookmark'} /></span>{saved
+						? 'Saved'
+						: 'Save'}</button
+				>
+				<button class="wide-share" onclick={share}
+					><span><LineIcon name="Share" /></span>Share</button
+				>
+				<button onclick={() => dialog.showModal()} aria-haspopup="dialog"
+					><span><LineIcon name="More" /></span>More</button
+				>
+			</div>
+			<div class="tabs" role="tablist" aria-label="Browse building">
+				{#each tabs as label, i (label)}
+					<button
+						id={'tab-' + label}
+						role="tab"
+						aria-selected={tab === label}
+						aria-controls="building-content"
+						tabindex={tab === label ? 0 : -1}
+						onkeydown={(event) => moveTab(event, i)}
+						onclick={() => select(label)}
 					>
-						{#snippet control()}
-							<input
-								id="building-name-editor"
-								bind:value={nameDraft}
-								disabled={savingField !== null}
-								autocomplete="off"
-							/>
-						{/snippet}
-					</EntityEditorField>
-
-					{#if mergePrompt}
-						<MergeEntityPrompt
-							entityKind="building"
-							sourceLabel={building.buildingName}
-							candidateLabel={mergePrompt.candidate.buildingName}
-							detail="Rooms and map pins move to the kept building. Merge"
-							merging={mergingEntity}
-							disabled={savingField !== null}
-							onconfirm={confirmBuildingMerge}
-							ondismiss={dismissMergePrompt}
-						/>
-					{/if}
-
-					{#if hasMapPin}
-						{#if canPublish}
-							<EntityEditorPinRow
-								label={mapEditStore.enabled ? 'Map pin (drag marker on map)' : 'Map pin'}
-								pickLabel={mapEditStore.enabled ? 'Active' : 'Enable map edit'}
-								disabled={mapEditStore.enabled || savingField !== null}
-								onclick={() => mapEditStore.enable()}
-							/>
-						{:else}
-							<EntityEditorPinRow
-								label={pinProposalActive ? 'Pin move (drag marker on map)' : 'Map pin'}
-								pickLabel={pinProposalActive ? 'Active' : 'Suggest move'}
-								disabled={pinProposalActive || savingField !== null}
-								onclick={enablePinProposal}
-							/>
-						{/if}
-					{/if}
-
-					<details class="editor-advanced">
-						<summary>More fields</summary>
-						<div class="editor-advanced-fields">
-							<EntityEditorField
-								label="Building directions"
-								inputId="building-directions-editor"
-								{canPublish}
-								disabled={savingField !== null}
-								fieldSaving={savingField === 'directions'}
-								stacked
-								unchanged={directionsDraft.trim() === (building.directions ?? '')}
-								onsave={() => saveField('directions')}
-							>
-								{#snippet control()}
-									<textarea
-										id="building-directions-editor"
-										bind:value={directionsDraft}
-										disabled={savingField !== null}
-										rows="3"></textarea>
-								{/snippet}
-							</EntityEditorField>
-
-							<EntityEditorField
-								label="Building type"
-								inputId="building-type-editor"
-								{canPublish}
-								disabled={savingField !== null}
-								fieldSaving={savingField === 'buildingType'}
-								unchanged={typeDraft === building.buildingType}
-								onsave={() => saveField('buildingType')}
-							>
-								{#snippet control()}
-									<select
-										id="building-type-editor"
-										bind:value={typeDraft}
-										disabled={savingField !== null}
-									>
-										<option value="admin">Administrative building</option>
-										<option value="non-admin">Class / academic building</option>
-									</select>
-								{/snippet}
-							</EntityEditorField>
-
-							<EntityEditorField
-								label="CR facilities"
-								inputId="building-cr-facilities-editor"
-								{canPublish}
-								disabled={savingField !== null}
-								fieldSaving={savingField === 'crFacilities'}
-								stacked
-								unchanged={!crFacilitiesChanged}
-								onsave={() => saveField('crFacilities')}
-							>
-								{#snippet control()}
-									<div
-										id="building-cr-facilities-editor"
-										class="cr-facilities-editor"
-										role="group"
-										aria-label="CR facilities"
-									>
-										{#each CR_FACILITIES as facility (facility.slug)}
-											<label class="cr-facilities-editor__option">
-												<input
-													type="checkbox"
-													checked={crFacilitiesDraft.includes(facility.slug)}
-													disabled={savingField !== null}
-													onchange={() => toggleCrFacility(facility.slug)}
-												/>
-												{facility.label}
-											</label>
-										{/each}
-									</div>
-								{/snippet}
-							</EntityEditorField>
-
-							<div class="editor-image-row">
-								<EntityPhotoUpload
-									label="Building photos (optional)"
-									inputId="building-photo-editor"
-									endpoint={canPublish
-										? '/api/uploads/editor-photo'
-										: '/api/uploads/suggestion-photo'}
-									prefix={`buildings/${building.id}`}
-									bind:photos={photosDraft}
-									disabled={savingField !== null}
-								/>
-								<button
-									type="button"
-									class="field-save-btn"
-									disabled={savingField !== null || photosUnchanged}
-									onclick={() => saveField('photos')}
-								>
-									{fieldSaveActionLabel({
-										canPublish,
-										isSaving: savingField === 'photos'
-									})}
-								</button>
-							</div>
-						</div>
-					</details>
-				</EntityEditorPanel>
-			</section>
-		{:else}
-			<BuildingPhoto
-				photos={building.photos}
-				imageUrl={building.imageUrl}
-				name={building.buildingName}
-				lat={building.lat}
-				lon={building.lon}
-				panoId={building.streetViewPanoId}
-				captured={building.streetViewCaptured}
-			/>
-		{/if} -->
-		<svelte:boundary>
-			<BuildingRooms buildingId={building.id} />
-		</svelte:boundary>
-		<svelte:boundary>
-			{#snippet pending()}
-				Loading
-			{/snippet}
-			{@const buildingOrgs = await orgsPromise}
-			{#if buildingOrgs.length > 0}
-				<section class="building-orgs" aria-label="Organizations and offices here">
-					<h3 class="font-semibold">Orgs & offices here</h3>
-
-					<div class="flex flex-wrap gap-2">
-						{#each buildingOrgs as org (org.id)}
-							<button
-								type="button"
-								class="rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700 hover:bg-neutral-200"
-								onclick={async () => {
-									await goto(resolve(`map/organizations/${org.id}`));
-								}}
-							>
-								{org.name}
-							</button>
-						{/each}
+						<img
+							src={'/ui/browse-' + label.toLowerCase() + '.svg'}
+							alt=""
+							width="22"
+							height="22"
+						/>{label}
+					</button>
+				{/each}
+			</div>
+		</div>
+		<div id="building-content" role="tabpanel" aria-labelledby={'tab-' + tab}>
+			{#if tab === 'Photos'}
+				<div class="photos">
+					<BuildingPhoto
+						{name}
+						imageUrl={building.imageUrl}
+						lat={building.lat}
+						lon={building.lon}
+						panoId={building.streetViewPanoId}
+						captured={building.streetViewCaptured}
+					/>
+					<div class="no-photo">
+						<img src="/ui/browse-photos.svg" width="48" height="48" alt="" />
+						<h3>No photos yet</h3>
+						<p>There are no photos of {name} yet.</p>
 					</div>
-				</section>
+				</div>
+			{:else}
+				{#if tab === 'Overview'}
+					<div class="address">
+						<LineIcon name="Pin" />
+						<div>
+							<EntityStreetAddress lat={building.lat} lon={building.lon} />
+							<strong>{building.lat.toFixed(5)}, {building.lon.toFixed(5)}</strong>
+							{#if building.directions}<p>{building.directions}</p>{/if}
+						</div>
+						<button aria-label="Copy coordinates" onclick={() => copy(coords, 'Coordinates copied')}
+							><LineIcon name="Copy" /></button
+						>
+						<a href={pin} target="_blank" rel="noopener noreferrer" aria-label="Open in Google Maps"
+							><LineIcon name="External" /></a
+						>
+					</div>
+				{/if}
+				{#if rooms.current}
+					<BuildingRooms
+						rooms={rooms.current}
+						{counts}
+						preview={tab === 'Overview'}
+						showAll={() => select('Rooms')}
+					/>
+				{:else if rooms.error}
+					<p role="alert">
+						Couldn’t load rooms. <button onclick={() => rooms.refresh()}>Try again</button>
+					</p>
+				{:else}
+					<p role="status">Loading rooms…</p>
+				{/if}
+				{#if tab === 'Overview'}
+					{#if facilities.length}
+						<div class="extra">
+							<h3>CR facilities</h3>
+							<p>{facilities.map(crFacilityLabel).join(' · ')}</p>
+						</div>
+					{/if}
+					{#if orgs.current?.length}
+						<div class="extra">
+							<h3>Orgs & offices here</h3>
+							{#each orgs.current as org (org.id)}
+								<a href={resolve(`map/organizations/${org.id}`)}
+									>{org.name} <LineIcon name="ChevronRight" size={16} /></a
+								>
+							{/each}
+						</div>
+					{/if}
+				{/if}
 			{/if}
-		</svelte:boundary>
-		<SuggestEditButton
-			data={{
-				id: building.id,
-				version: building.version,
-				buildingName: building.buildingName,
-				directions: building.directions ?? ''
-			}}
+		</div>
+	{/if}
+</section>
+
+<dialog aria-labelledby="actions-title" bind:this={dialog} closedby="any">
+	<header>
+		<h3 id="actions-title">More actions</h3>
+		<button class="circle" aria-label="Close actions" onclick={() => dialog.close()}
+			><LineIcon name="Close" /></button
+		>
+	</header>
+	<div class="more-list">
+		<button
+			onclick={async () => {
+				dialog.close();
+				if (phone.current) collapsed = true;
+				await tick();
+				center(true);
+			}}><Box size={18} />3D view <LineIcon name="ChevronRight" size={16} /></button
+		>
+		<a href={pin} target="_blank" rel="noopener noreferrer"
+			><LineIcon name="External" size={18} />Open in Google Maps <LineIcon
+				name="ChevronRight"
+				size={16}
+			/></a
+		>
+		<button onclick={suggest}
+			><LineIcon name="Edit" size={18} />Suggest an edit <LineIcon
+				name="ChevronRight"
+				size={16}
+			/></button
+		>
+		<a
+			href={getTransitMapPath({ lat: building.lat, lon: building.lon, name })}
+			target="_blank"
+			rel="noopener noreferrer"
+			><Printer size={18} />Printable map <LineIcon name="ChevronRight" size={16} /></a
+		>
+		<button onclick={() => copy(page.url.href, 'Link copied')}
+			><LineIcon name="Copy" size={18} />Copy link <LineIcon
+				name="ChevronRight"
+				size={16}
+			/></button
+		>
+	</div>
+	<div class="history">
+		<EntityLastUpdated
+			updatedAt={building.updatedAt}
+			lastEditedBy={building.lastEditedBy}
+			entityType="building"
+			entityId={building.id}
+			entityName={name}
 		/>
 	</div>
-{/key}
+</dialog>
 
-<!-- <style>
-	.building-orgs {
-		padding: 0.5rem 0.25rem 0;
+<style>
+	.building-sheet,
+	dialog {
+		background: var(--theme-surface);
+		color: var(--theme-text);
+		box-shadow:
+			0 8px 32px #170b0624,
+			0 2px 6px #170b060d;
+		pointer-events: auto;
+		border-radius: 24px;
+		padding: 20px;
+		overscroll-behavior: contain;
+		overflow: auto;
 	}
-
-	.building-cr {
-		padding: 0.5rem 0.25rem 0;
+	.building-sheet {
+		width: 408px;
+		max-height: 100%;
+		min-height: 0;
+		scrollbar-width: thin;
 	}
-
-	.cr-facilities-editor {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.375rem 0.75rem;
-	}
-
-	.cr-facilities-editor__option {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.375rem;
-		font-size: 0.8125rem;
-	}
-
-	.building-orgs__chip {
-		border: none;
-		cursor: pointer;
-		background-color: hsl(265, 45%, 92%);
-		color: hsl(265, 45%, 34%);
-	}
-
-	.building-query-wrapper {
-		gap: 0.625rem;
-	}
-
-	.editor-advanced {
-		border: 1px solid hsl(5, 53%, 90%);
-		border-radius: 0.5rem;
-		background: var(--theme-surface, white);
-	}
-
-	.editor-advanced summary {
-		cursor: pointer;
-		padding: 0.45rem 0.55rem;
-		font-size: 0.8125rem;
-		font-weight: 700;
-		line-height: 1.3;
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-		list-style: none;
-	}
-
-	.editor-advanced summary::-webkit-details-marker {
+	.credits {
 		display: none;
 	}
-
-	.editor-advanced summary::after {
-		content: '▾';
-		float: right;
-		color: var(--theme-accent-text, hsl(5, 53%, 45%));
-		transition: transform 0.15s ease;
+	.handle,
+	.circle.share {
+		display: none;
 	}
-
-	.editor-advanced[open] summary::after {
-		transform: rotate(-180deg);
-	}
-
-	.editor-advanced-fields {
+	.back {
 		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		padding: 0 0.55rem 0.55rem;
-		border-top: 1px solid hsl(5, 53%, 92%);
+		align-items: center;
+		gap: 6px;
+		font-size: 14px;
+		font-weight: 600;
+		color: var(--theme-text-2);
+		margin-bottom: 14px;
 	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.editor-advanced summary::after {
-			transition: none;
+	header,
+	.facts,
+	.actions,
+	.tabs,
+	.address,
+	.extra a,
+	.more-list > * {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	h2 {
+		flex: 1;
+		min-width: 0;
+		font-size: 24px;
+		font-weight: 700;
+		line-height: 32px;
+		overflow-wrap: anywhere;
+	}
+	h3 {
+		font-size: 20px;
+		line-height: 28px;
+		font-weight: 600;
+	}
+	.circle {
+		display: grid;
+		place-items: center;
+		background: var(--theme-surface-2);
+		width: 32px;
+		height: 32px;
+		border-radius: 50%;
+		flex: none;
+	}
+	.facts {
+		margin-top: 4px;
+		font-size: 14px;
+		line-height: 20px;
+		color: var(--theme-text-2);
+		flex-wrap: wrap;
+		row-gap: 0;
+	}
+	.facts span + span::before {
+		content: '·';
+		margin-right: 8px;
+	}
+	.controls {
+		display: flex;
+		flex-direction: column-reverse;
+		gap: 16px;
+		margin-top: 16px;
+	}
+	.actions > * {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		justify-content: center;
+		flex-direction: column;
+		gap: 4px;
+		font-size: 12px;
+		font-weight: 500;
+		line-height: 16px;
+		color: var(--theme-accent-text);
+	}
+	.actions span {
+		display: grid;
+		place-items: center;
+		width: 36px;
+		height: 36px;
+		background: var(--theme-accent-soft);
+		border-radius: 999px;
+	}
+	.actions a span {
+		background: var(--theme-accent-fill);
+		color: white;
+	}
+	.tabs button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 4px;
+		flex: 1;
+		height: 38px;
+		border-radius: 999px;
+		font-size: 14px;
+		line-height: 20px;
+		background: var(--theme-surface);
+		border: 1px solid var(--theme-border);
+		box-shadow:
+			0 3px 4px #170b060f,
+			0 2px 1px #170b0629;
+	}
+	.tabs button:first-child {
+		flex: 1.15;
+	}
+	.tabs button[aria-selected='true'] {
+		font-weight: 600;
+		box-shadow: inset 0 2px 4px #170b0638;
+		background: var(--theme-surface-3);
+	}
+	.address {
+		padding: 14px 0 20px;
+		border-bottom: 1px solid var(--theme-border);
+		margin-bottom: 20px;
+		color: var(--theme-text-2);
+		font-size: 14px;
+		line-height: 20px;
+	}
+	.address div {
+		flex: 1;
+		overflow-wrap: anywhere;
+	}
+	.address strong,
+	.address :global(.entity-street-address) {
+		font-size: 16px;
+		line-height: 22px;
+		color: var(--theme-text);
+		font-weight: 600;
+	}
+	.address :global(.entity-street-address + strong) {
+		display: none;
+	}
+	.address p {
+		margin-top: 4px;
+	}
+	.address > :global(span:first-child) {
+		align-self: flex-start;
+		color: var(--theme-accent-text);
+	}
+	.address a,
+	.address button {
+		width: 32px;
+		height: 32px;
+		display: grid;
+		place-items: center;
+	}
+	.extra {
+		margin-top: 16px;
+		border-top: 1px solid var(--theme-border);
+		padding-top: 16px;
+	}
+	.extra a {
+		justify-content: space-between;
+		padding-block: 10px;
+	}
+	.extra p,
+	[role='status'],
+	[role='alert'] {
+		margin-block: 12px;
+		color: var(--theme-text-2);
+	}
+	.photos {
+		margin-top: 18px;
+	}
+	.photos :global(figure img) {
+		width: 100%;
+		height: auto;
+		border-radius: 16px;
+	}
+	.photos:has(:global(figure)) .no-photo {
+		display: none;
+	}
+	.no-photo {
+		display: grid;
+		gap: 8px;
+		justify-items: center;
+		padding: 32px 12px;
+		text-align: center;
+	}
+	.no-photo p {
+		font-size: 14px;
+		color: var(--theme-text-2);
+	}
+	dialog {
+		width: min(100%, 390px);
+		margin: auto;
+		padding: 24px;
+	}
+	dialog::backdrop {
+		background: #0005;
+	}
+	dialog header {
+		justify-content: space-between;
+		margin-bottom: 16px;
+	}
+	.more-list {
+		background: var(--theme-surface-2);
+		border-radius: 16px;
+		padding-inline: 16px;
+	}
+	.more-list > * {
+		width: 100%;
+		min-height: 52px;
+		gap: 12px;
+	}
+	.more-list > * + * {
+		border-top: 1px solid var(--theme-border);
+	}
+	.more-list :global(span:last-child) {
+		margin-left: auto;
+	}
+	.history {
+		margin-top: 16px;
+	}
+	@media (hover: hover) {
+		.actions > *:hover,
+		.tabs button:hover,
+		.circle:hover,
+		.more-list > *:hover {
+			filter: brightness(0.95);
 		}
 	}
-</style> -->
+	@media (max-width: 1023px) {
+		.building-sheet {
+			width: 360px;
+		}
+	}
+	@media (max-width: 639px) {
+		.credits {
+			display: block;
+			pointer-events: auto;
+			margin-bottom: 4px;
+			text-align: center;
+			background: #ffffffd9;
+			color: #51413e;
+			font-size: clamp(10px, 3vw, 12px);
+			line-height: 16px;
+			padding-inline: 4px;
+			border-radius: 8px;
+			align-self: center;
+			max-width: 100%;
+		}
+		.building-sheet {
+			width: 100%;
+			height: 568px;
+			max-height: calc(100% - 96px);
+			flex: none;
+			border-radius: 24px 24px 0 0;
+			padding-top: 0;
+			box-shadow: 0 -4px 20px #170b060a;
+		}
+		.building-sheet.expanded {
+			height: 628px;
+		}
+		.building-sheet.collapsed {
+			height: auto;
+			padding-bottom: 12px;
+		}
+		.handle {
+			display: grid;
+			place-items: start center;
+			width: 100%;
+			height: 24px;
+			padding-top: 8px;
+			touch-action: none;
+		}
+		.handle::before {
+			content: '';
+			height: 4px;
+			width: 36px;
+			background: var(--theme-border-strong);
+			border-radius: 4px;
+		}
+		.back,
+		.actions .wide-share {
+			display: none;
+		}
+		.circle.share {
+			display: grid;
+		}
+		.controls {
+			flex-direction: column;
+		}
+		.actions > * {
+			flex-direction: row;
+			height: 40px;
+			font-size: 14px;
+			font-weight: 600;
+			border-radius: 999px;
+			background: var(--theme-accent-soft);
+		}
+		.actions a {
+			color: white;
+			background: var(--theme-accent-fill);
+		}
+		.actions span,
+		.actions a span {
+			width: auto;
+			height: auto;
+			background: none;
+		}
+		.building-sheet:has(:global(.room-search input:focus)) {
+			height: clamp(280px, 100% - 174px, 628px);
+			max-height: calc(100% - 80px);
+		}
+		.building-sheet:has(:global(.room-search input:focus)) :is(.facts, .actions) {
+			display: none;
+		}
+		dialog {
+			width: 100%;
+			max-width: none;
+			margin: auto 0 0;
+			border-radius: 24px 24px 0 0;
+			padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+		}
+	}
+	@media (max-width: 369px) {
+		.building-sheet {
+			padding-inline: 12px;
+		}
+		.actions > *,
+		.tabs button,
+		.facts {
+			font-size: 13px;
+		}
+		.actions,
+		.tabs {
+			gap: 4px;
+		}
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.building-sheet {
+			transition: height 200ms ease-out;
+		}
+		.tabs button {
+			transition:
+				box-shadow 0.16s ease,
+				background 0.16s ease;
+		}
+	}
+</style>

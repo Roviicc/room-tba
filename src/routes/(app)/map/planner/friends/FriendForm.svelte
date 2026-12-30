@@ -1,4 +1,5 @@
 <script lang="ts">
+	import LineIcon from '#lib/components/map-chrome/LineIcon.svelte';
 	import { browser } from '$app/env';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -39,10 +40,17 @@
 	class="flex flex-col gap-4"
 	{...remote.enhance(async ({ submit }) => {
 		error = '';
+		if (!name.trim() || (!code && !groupName.trim())) {
+			error = !name.trim() ? 'Enter your name.' : 'Enter a group name.';
+			return;
+		}
 		try {
 			await submit();
 			const result = remote.result;
-			if (!result) return;
+			if (!result) {
+				error = remote.fields.allIssues()?.[0]?.message ?? 'Check your details and try again.';
+				return;
+			}
 			const membership = {
 				code: result.code,
 				groupName: code ? joiningName : groupName.trim(),
@@ -77,8 +85,8 @@
 			<input
 				{...createGroup.fields.groupName.as('text')}
 				bind:value={groupName}
-				class="field min-h-11 rounded-lg px-3 py-0 text-[1rem] font-normal"
-				placeholder="CMSC 21 barkada"
+				class="group-field"
+				placeholder="CMSC 21 group"
 				maxlength="40"
 				required
 			/>
@@ -90,41 +98,25 @@
 		<input
 			{...fields.name.as('text')}
 			bind:value={name}
-			class="field min-h-11 rounded-lg px-3 py-0 text-[1rem] font-normal"
+			class="group-field"
 			autocomplete="given-name"
 			maxlength="30"
 			required
 		/>
 	</label>
 
-	<fieldset class="flex flex-col gap-1 border-0 p-0">
-		<legend class="mb-1 text-sm font-semibold text-ink">What friends see</legend>
-		{#each [{ value: 'busy', title: 'Only when I am busy', hint: 'No class names or rooms' }, { value: 'classes', title: 'My classes too', hint: 'Course, section and room' }] as option (option.value)}
-			<label class="radio flex min-h-12 cursor-pointer items-center gap-3">
-				<input
-					{...fields.visibility.as('radio', option.value)}
-					class="h-5 w-5"
-					checked={visibility === option.value}
-					onchange={() => (visibility = option.value as 'busy' | 'classes')}
-				/>
-				<span class="flex flex-col">
-					<span class="text-[0.9375rem] text-ink">{option.title}</span>
-					<span class="text-[0.8125rem] text-muted">{option.hint}</span>
-				</span>
-			</label>
-		{/each}
-	</fieldset>
-
 	{#if plans.length > 1}
 		<label class="flex flex-col gap-1 text-sm font-semibold text-ink">
 			Share which plan
-			<select
-				class="field min-h-11 rounded-lg px-3 py-0 text-[1rem] font-normal"
-				value={plan?.id}
-				onchange={(e) => (planId = e.currentTarget.value)}
+			<span class="plan-choice"
+				><select
+					class="group-field"
+					value={plan?.id}
+					onchange={(e) => (planId = e.currentTarget.value)}
+				>
+					{#each plans as p (p.id)}<option value={p.id}>{planLabel(p)}</option>{/each}
+				</select><LineIcon name="ChevronDown" size={18} /></span
 			>
-				{#each plans as p (p.id)}<option value={p.id}>{planLabel(p)}</option>{/each}
-			</select>
 		</label>
 	{:else if plan && plan.sections.length === 0}
 		<p class="text-sm text-muted">
@@ -132,30 +124,89 @@
 		</p>
 	{/if}
 
-	{#if error}<p class="text-sm text-bad" role="alert">{error}</p>{/if}
+	<fieldset>
+		<legend class="mb-2 text-sm font-semibold text-ink">What friends see</legend>
+		<div class="visibility">
+			{#each [{ value: 'busy', title: 'Only when I am busy', hint: 'No class names or rooms' }, { value: 'classes', title: 'My classes too', hint: 'Course, section and room' }] as option (option.value)}
+				<label class="radio">
+					<input
+						{...fields.visibility.as('radio', option.value)}
+						class="h-6 w-6"
+						checked={visibility === option.value}
+						onchange={() => (visibility = option.value as 'busy' | 'classes')}
+					/>
+					<span class="flex flex-col">
+						<span class="text-base text-ink">{option.title}</span>
+						<span class="text-sm text-muted">{option.hint}</span>
+					</span>
+				</label>
+			{/each}
+		</div>
+	</fieldset>
 
-	<button
-		type="submit"
-		class="primary min-h-11 cursor-pointer rounded-full border-0 text-[1rem] font-semibold disabled:opacity-60"
-		disabled={!!remote.pending}
-	>
-		{code ? 'Join group' : 'Start group'}
+	<p class="text-sm text-muted">
+		{code ? '' : 'Friends join with a link. Nobody needs an account. '}Anyone with the link can see
+		what you share.
+	</p>
+	{#if error}<p class="error" role="alert">{error}</p>{/if}
+
+	<button type="submit" class="group-action primary" disabled={!!remote.pending}>
+		{remote.pending ? 'Saving…' : error ? 'Try again' : code ? 'Join group' : 'Start group'}
 	</button>
 </form>
 
 <style>
-	.field {
-		border: 1px solid var(--color-border-input);
-		background: var(--color-elevated);
-		color: var(--color-ink);
+	.visibility {
+		background: var(--color-page);
+		padding: 0 12px;
+		border-radius: 16px;
 	}
-
+	.radio {
+		display: flex;
+		gap: 12px;
+		align-items: flex-start;
+		padding: 10px 0;
+		min-height: 64px;
+	}
+	.radio + .radio {
+		border-top: 1px solid var(--color-border);
+	}
 	.radio input {
-		accent-color: var(--theme-accent-fill, #7b1113);
+		appearance: none;
+		border-radius: 50%;
+		flex-shrink: 0;
+		border: 1px solid var(--group-field);
+		background: var(--group-surface);
 	}
-
-	.primary {
-		background: var(--theme-accent-fill, #7b1113);
-		color: #fff;
+	.radio input:checked {
+		border: 8px solid var(--group-fill);
+		background: white;
+	}
+	@media (forced-colors: active) {
+		.radio input {
+			appearance: auto;
+		}
+	}
+	.error {
+		padding: 10px 12px;
+		border-radius: 12px;
+		background: var(--group-selected);
+		color: var(--color-bad);
+	}
+	.plan-choice {
+		display: flex;
+		align-items: center;
+		position: relative;
+	}
+	.plan-choice select {
+		appearance: none;
+		padding-right: 40px;
+		text-overflow: ellipsis;
+	}
+	.plan-choice :global(span) {
+		position: absolute;
+		right: 14px;
+		pointer-events: none;
+		color: var(--color-muted);
 	}
 </style>

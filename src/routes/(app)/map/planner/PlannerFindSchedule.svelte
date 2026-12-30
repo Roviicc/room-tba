@@ -3,7 +3,7 @@
 	import type { ClassOfferingGroup } from '#lib/utils/class-offering-groups.js';
 	import { formatScheduleShort } from '#lib/utils/planner/format.js';
 	import { findSchedules, MAX_RESULTS, type FindResult } from '#lib/utils/planner/find-schedule.js';
-	import type { ClassMapValue } from '#lib/utils/types.js';
+	import type { ClassMapValue } from '#lib/utils/types.d.ts';
 
 	let {
 		rows,
@@ -67,7 +67,7 @@
 	}
 </script>
 
-<details class="find mx-0 mt-0 mb-3 min-w-0 rounded-lg px-2.5 py-2 text-[0.75rem]">
+<details open class="find mx-0 mt-0 mb-3 min-w-0 rounded-lg px-2.5 py-2 text-[0.75rem]">
 	<summary class="find__summary cursor-pointer text-[0.8125rem] font-bold"
 		>Find me a schedule</summary
 	>

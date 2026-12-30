@@ -1,10 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { getClassesByCourseCode } from '#lib/functions/classes.remote.js';
 import PlannerCourseSearch from './PlannerCourseSearch.svelte';
 import PlannerStore from '#lib/stores/new/data/PlannerStore.svelte.js';
 import TermStore from '#lib/stores/new/data/TermStore.svelte.js';
 import ToastStore from '#lib/stores/new/ui/ToastStore.svelte.js';
-import type { ClassMapValue } from '#lib/utils/types.js';
+import type { ClassMapValue } from '#lib/utils/types.d.ts';
 
 vi.mock('#lib/functions/terms.remote.js', () => ({ getTerms: vi.fn() }));
 vi.mock('#lib/functions/classes.remote.js', () => ({
@@ -79,6 +80,37 @@ describe('PlannerCourseSearch', () => {
 		expect(screen.getByText(/Type a course code/)).toBeVisible();
 		await fireEvent.click(screen.getByRole('button', { name: 'CMSC 12' }));
 		expect(await screen.findByRole('button', { name: /CMSC 12.*sections?/ })).toBeVisible();
+	});
+
+	test('browses a prefix and clears a failed lookup without losing the query', async () => {
+		render(PlannerCourseSearch);
+		await fireEvent.click(screen.getByRole('button', { name: 'Browse all courses' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'C' }));
+		await screen.findByRole('button', { name: /CMSC 12/ });
+		expect(getClassesByCourseCode).toHaveBeenCalledWith({ termId: 1253, courseCode: 'C' });
+		const input = screen.getByPlaceholderText(/Search courses/);
+		vi.mocked(getClassesByCourseCode).mockImplementationOnce((async () => {
+			throw new Error('Offline');
+		}) as never);
+		await fireEvent.input(input, { target: { value: 'CMSC 12' } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+		expect(input).toHaveValue('CMSC 12');
+		expect(await screen.findByRole('button', { name: /CMSC 12/ })).toBeVisible();
+	});
+
+	test('undo restores the previously selected linked lecture and lab', async () => {
+		plannerStore.addOffering([rows[0], rows[1]]);
+		plannerStore.updateSectionNote('CMSC 12', 'G-1L', 'LAB', 'Bring lab manual');
+		render(PlannerCourseSearch);
+		await fireEvent.input(screen.getByPlaceholderText(/Search courses/), {
+			target: { value: 'CMSC 12' }
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: /CMSC 12.*sections/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+		expect(plannerStore.activePlan?.sections.map((s) => s.section)).toEqual(['G', 'G-5L']);
+		await fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+		expect(plannerStore.activePlan?.sections.map((s) => s.section)).toEqual(['G', 'G-1L']);
+		expect(plannerStore.activePlan?.sections[1].note).toBe('Bring lab manual');
 	});
 
 	test('finds a course by code and adds an offering to the plan', async () => {

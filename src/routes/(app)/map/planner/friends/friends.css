@@ -1,0 +1,125 @@
+.friends-screen {
+	--gutter: 20px;
+	--group-fill: var(--theme-accent-fill, #7c1a17);
+	--group-brand: var(--theme-accent-text, #951917);
+	--group-selected: var(--theme-accent-soft, #fff2f0);
+	--group-quiet: var(--theme-surface-3, #e8e4e3);
+	--group-field: var(--theme-border-strong, #82736e);
+	--group-ok: var(--theme-green-text, #106534);
+	--group-available: var(--theme-green-soft, #effcf3);
+	--group-warn: var(--theme-amber-text, #92400e);
+	--group-partial: var(--theme-amber-soft, #fffaeb);
+	--group-surface: var(--color-elevated);
+	background: var(--color-page);
+	color: var(--color-ink);
+	width: 100%;
+	min-width: 0;
+	min-height: 0;
+	flex: 1;
+	align-self: stretch;
+	pointer-events: auto;
+	overflow: auto;
+	overscroll-behavior: contain;
+	font-size: 0.875rem;
+	line-height: 1.25rem;
+	padding: 0 var(--gutter) 22px;
+	scrollbar-width: thin;
+}
+.friends-screen :where(button, select, label:has(input:is([type="radio"], [type="checkbox"]))) {
+	cursor: pointer;
+}
+.friends-screen :where(button, select, input, a):focus-visible {
+	outline: 2px solid var(--theme-blue-text, #1159bd);
+	outline-offset: 2px;
+}
+.friends-screen button:disabled {
+	cursor: default;
+	opacity: 0.52;
+}
+.friends-screen .group-card {
+	background: var(--group-surface);
+	border-radius: 16px;
+	box-shadow: var(--shadow-md);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.friends-screen .group-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	flex-shrink: 0;
+	min-height: 32px;
+	padding: 4px 14px;
+	border-radius: 16px;
+	background: var(--group-quiet);
+	color: var(--color-ink);
+	font-weight: 600;
+	font-size: 0.875rem;
+	line-height: 1.25rem;
+}
+.friends-screen .group-action.primary,
+.friends-screen .group-action.secondary {
+	border-radius: 12px;
+	min-height: 40px;
+}
+.friends-screen .group-action.primary {
+	background: var(--group-fill);
+	color: white;
+}
+.friends-screen .group-action.icon-only {
+	width: 32px;
+	padding: 0;
+	border-radius: 50%;
+}
+.friends-screen .group-action:hover:not(:disabled) {
+	filter: brightness(0.93);
+}
+.friends-screen .group-field {
+	width: 100%;
+	min-width: 0;
+	height: 40px;
+	border: 1px solid var(--group-field);
+	border-radius: 12px;
+	padding: 0 14px;
+	background: var(--group-surface);
+	color: var(--color-ink);
+	font-size: 1rem;
+	line-height: 1.5rem;
+	font-weight: 400;
+}
+.friends-screen .group-status {
+	max-width: 440px;
+	margin: 32px auto;
+	text-align: center;
+	padding: 36px 20px 20px;
+}
+.friends-screen .group-status h2 {
+	font-weight: 700;
+	font-size: 1.25rem;
+	line-height: 1.75rem;
+}
+.friends-screen .group-status p {
+	color: var(--color-muted);
+	font-size: 1rem;
+	line-height: 1.5rem;
+	margin: 12px 0 28px;
+}
+.friends-screen .group-status .group-action {
+	width: 100%;
+}
+@media (max-width: 359px) {
+	.friends-screen {
+		--gutter: 14px;
+	}
+}
+@media (min-width: 768px) {
+	.friends-screen {
+		--gutter: 24px;
+	}
+}
+@media (min-width: 1100px) {
+	.friends-screen {
+		--gutter: clamp(32px, 3.333vw, 56px);
+	}
+}

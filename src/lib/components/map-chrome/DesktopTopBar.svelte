@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { activeDestination } from './student-navigation.js';
 	import { page } from '$app/state';
 	import { getAdminAuthStore } from '#lib/utils/context.js';
 	import AppMenu from '../status-bar/AppMenu.svelte';
@@ -7,10 +8,11 @@
 	const adminAuthStore = getAdminAuthStore();
 
 	const links = [
-		{ href: resolve('map'), label: 'Map', routeId: '/(app)/map' },
-		{ href: resolve('map/planner'), label: 'Planner', routeId: '/(app)/map/planner' }
+		{ href: resolve('map'), label: 'Map' },
+		{ href: resolve('map/today'), label: 'Today' },
+		{ href: resolve('map/planner'), label: 'Planner' }
 	];
-	const onPlanner = $derived(page.route.id?.startsWith('/(app)/map/planner') ?? false);
+	const current = $derived(activeDestination(page.route.id));
 
 	function handleSignIn() {
 		if (adminAuthStore.username) {
@@ -20,11 +22,11 @@
 		adminAuthStore.openLogin('signin');
 	}
 
-	const signInLabel = $derived(adminAuthStore.username ? 'Account' : 'Contributor sign in');
+	const signInLabel = $derived(adminAuthStore.username ? 'Account' : 'Sign in');
 </script>
 
 <header
-	class="desktop-top-bar pointer-events-auto z-[1] box-border flex h-[var(--desktop-top-bar-height,3.5625rem)] w-full shrink-0 items-center justify-between gap-3 px-[clamp(0.75rem,1.5vw,1.25rem)] py-0"
+	class="desktop-top-bar pointer-events-auto z-[1] box-border flex h-[var(--desktop-top-bar-height,4rem)] w-full shrink-0 items-center justify-between gap-3 px-[clamp(0.75rem,1.5vw,1.25rem)] py-0"
 	aria-label="App navigation"
 >
 	<a
@@ -33,28 +35,32 @@
 		aria-label="Room TBA home"
 	>
 		<img
-			src="/logo-inverted.png"
+			src="/ui/room-tba.png"
 			alt=""
-			width="24"
-			height="24"
-			class="h-[24px] w-[24px] rounded-[6px]"
+			width="40"
+			height="40"
+			class="size-10 rounded-xl"
 			decoding="async"
 		/>
 		<span
 			class="desktop-top-bar__title text-[length:clamp(0.95rem,1.15vw,1.09rem)] leading-none font-bold"
-			>Room TBA</span
+			>Room TBA<small class="mt-1 block text-xs font-normal">by UPLB Tools</small></span
 		>
 	</a>
 
 	<nav class="flex min-w-0 flex-wrap items-center justify-end gap-[4px]" aria-label="Primary">
 		{#each links as link (link.href)}
-			{@const active = onPlanner === (link.routeId === '/(app)/map/planner')}
+			{@const active = current === link.label}
 			<a
 				href={link.href}
 				class="desktop-top-bar__link m-0 cursor-pointer rounded-[10px] border-none px-[clamp(0.5rem,0.9vw,0.75rem)] py-[0.45rem] no-underline"
 				class:desktop-top-bar__link--active={active}
 				aria-current={active ? 'page' : undefined}
 			>
+				<span
+					aria-hidden="true"
+					style:--icon={`url(/ui/${link.label.toLowerCase()}-${active ? 'filled' : 'line'}.svg)`}
+				></span>
 				{link.label}
 			</a>
 		{/each}
@@ -80,11 +86,20 @@
 	}
 
 	.desktop-top-bar__title {
-		font-family: 'DM Sans', Figtree, system-ui, sans-serif;
-		color: var(--theme-accent-text, #7e272c);
+		font-family: Figtree, system-ui, sans-serif;
+		color: var(--theme-text, #211b1a);
 	}
 
+	.desktop-top-bar__link span {
+		width: 20px;
+		height: 20px;
+		mask: var(--icon) center/contain no-repeat;
+		background: currentColor;
+	}
 	.desktop-top-bar__link {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
 		background: transparent;
 		color: var(--theme-text, #332529);
 		font: inherit;

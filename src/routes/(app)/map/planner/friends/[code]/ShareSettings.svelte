@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { getGroup, updateMember } from '#lib/functions/planner-groups.remote.js';
+	import { updateMember } from '#lib/functions/planner-groups.remote.js';
 	import type { Membership } from '#lib/stores/new/data/FriendsStore.svelte.js';
 	import { getFriendsStore, getPlannerStore, getToast } from '#lib/utils/context.js';
 
@@ -11,7 +11,11 @@
 	const plans = $derived(plannerStore.plans.filter((p) => p.termId === membership.termId));
 	const planId = $derived(friends.planFor(membership)?.id ?? '');
 
-	async function setVisibility(showClasses: boolean) {
+	let saving = $state(false);
+
+	async function setVisibility(input: HTMLInputElement) {
+		const showClasses = input.checked;
+		saving = true;
 		try {
 			await updateMember({
 				code: membership.code,
@@ -19,9 +23,12 @@
 				visibility: showClasses ? 'classes' : 'busy'
 			});
 			friends.add({ ...membership, showClasses });
-			await getGroup(membership.code).refresh();
+			toast.show('Sharing preferences saved.', 'success');
 		} catch {
+			input.checked = membership.showClasses;
 			toast.show("Couldn't change that. Try again.", 'error');
+		} finally {
+			saving = false;
 		}
 	}
 
@@ -31,15 +38,15 @@
 	}
 </script>
 
-<section class="border-t border-border px-3 pt-3" aria-labelledby="group-sharing">
+<section class="group-card p-4" aria-labelledby="group-sharing">
 	<h2 id="group-sharing" class="mb-2 text-[0.9375rem] font-semibold text-ink">
 		You are {membership.name}
 	</h2>
 	{#if plans.length > 1}
-		<label class="mb-2 flex min-h-11 items-center justify-between gap-3 text-[0.9375rem] text-ink">
+		<label class="mb-2 flex min-h-10 items-center justify-between gap-3 text-[0.9375rem] text-ink">
 			Plan shared
 			<select
-				class="min-h-11 rounded-lg border border-border-input bg-elevated px-2"
+				class="group-field max-w-[60%]"
 				value={planId}
 				onchange={(e) => setPlan(e.currentTarget.value)}
 			>
@@ -47,13 +54,14 @@
 			</select>
 		</label>
 	{/if}
-	<label class="flex min-h-11 items-center justify-between gap-3 text-[0.9375rem] text-ink">
+	<label class="flex min-h-10 items-center justify-between gap-3 text-[0.9375rem] text-ink">
 		Show my class names and rooms
 		<input
 			type="checkbox"
-			class="size-5 accent-ink"
+			class="size-6 shrink-0 accent-[var(--group-fill)]"
 			checked={membership.showClasses}
-			onchange={(e) => setVisibility(e.currentTarget.checked)}
+			disabled={saving}
+			onchange={(e) => setVisibility(e.currentTarget)}
 		/>
 	</label>
 	{#if friends.failed.includes(membership.code)}

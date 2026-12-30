@@ -5,6 +5,7 @@
 	import { getEscapeActions } from '#lib/utils/context.js';
 	import UIMap from './Map.svelte';
 	import UILayer from './UILayer.svelte';
+	import { activeDestination } from '#lib/components/map-chrome/student-navigation.js';
 	import MapControlsStack from '#lib/components/map-chrome/MapControlsStack.svelte';
 	import ContributionReward from './ContributionReward.svelte';
 	import MapEditBar from './MapEditBar.svelte';
@@ -503,9 +504,32 @@
 	const { children }: { children: Snippet } = $props();
 
 	const escapeActionStack = getEscapeActions();
+	const taskOpen = $derived(activeDestination(page.route.id) !== 'Map');
+	const buildingOpen = $derived(page.route.id === '/(app)/map/buildings/[id]');
+
+	// Some mobile browsers resize only the visual viewport for the keyboard.
+	let keyboardInset = $state(0);
+	$effect(() => {
+		const viewport = window.visualViewport;
+		if (!buildingOpen || !viewport) return;
+		const sync = () => {
+			keyboardInset =
+				viewport.scale === 1
+					? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+					: 0;
+		};
+		sync();
+		viewport.addEventListener('resize', sync);
+		viewport.addEventListener('scroll', sync);
+		return () => {
+			viewport.removeEventListener('resize', sync);
+			viewport.removeEventListener('scroll', sync);
+		};
+	});
 
 	function handleMapKeydown(event: KeyboardEvent & { currentTarget: EventTarget & Window }) {
-		if (event.key !== 'Escape') return;
+		if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]'))
+			return;
 		if (escapeActionStack.hasAction()) {
 			escapeActionStack.trigger();
 		} else if (page.route.id !== '/(app)/map') {
@@ -520,23 +544,136 @@
 <svelte:window onkeydown={handleMapKeydown} />
 
 <main class="relative h-full min-h-0">
-	<UILayer>
-		<AnnouncementBar />
-		<Search />
-
-		<div
-			class="flex min-h-0 grow basis-96 flex-col-reverse items-end justify-end gap-7 self-stretch sm:flex-row"
-		>
-			{@render children()}
-			<div class={['contents', page.route.id?.startsWith('/(app)/map/planner') && 'max-sm:hidden']}>
-				<MapControlsStack />
+	<div class="campus-ui" class:task-open={taskOpen} class:building-open={buildingOpen}>
+		{#if taskOpen}
+			<AnnouncementBar />
+			{#key page.route.id}
+				<div class="campus-task">
+					{@render children()}
+				</div>
+			{/key}
+		{:else if buildingOpen}
+			<div class="campus-building" style:--keyboard-inset={keyboardInset + 'px'}>
+				<div class="building-search"><Search /></div>
+				{@render children()}
+				<div class="building-controls"><MapControlsStack /></div>
 			</div>
-		</div>
-		<div class="-mx-3 -mb-3 self-stretch sm:hidden">
-			<MobileBottomNav />
-		</div>
-	</UILayer>
+		{:else}
+			<div class="relative min-h-0 flex-1">
+				<UILayer>
+					<AnnouncementBar />
+					<Search />
+					<div
+						class="flex min-h-0 grow basis-96 flex-col-reverse items-end justify-end gap-7 self-stretch sm:flex-row"
+					>
+						{@render children()}
+						<MapControlsStack />
+					</div>
+				</UILayer>
+			</div>
+		{/if}
+		<div class="phone-nav"><MobileBottomNav /></div>
+	</div>
 	<UIMap />
 	<MapEditBar />
 	<ContributionReward />
 </main>
+
+<style>
+	.campus-ui {
+		position: absolute;
+		inset: 0;
+		z-index: 10;
+		display: flex;
+		flex-direction: column;
+		pointer-events: none;
+	}
+	.campus-task,
+	.campus-building {
+		position: relative;
+		min-height: 0;
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+	}
+	.campus-building {
+		padding: 20px;
+		gap: 16px;
+		align-items: flex-start;
+	}
+	.building-search {
+		width: min(100%, 408px);
+		z-index: 4;
+	}
+	@media (max-width: 1023px) {
+		.building-search {
+			display: none;
+		}
+		.campus-building {
+			padding: 16px;
+		}
+	}
+	.building-search :global(label[for='search']:not(.sr-only)) {
+		flex: 1;
+		align-items: center;
+		border-radius: 999px;
+		padding-block: 8px;
+		box-shadow: var(--shadow-md);
+	}
+	.building-controls {
+		position: absolute;
+		right: 16px;
+		bottom: 48px;
+	}
+	.phone-nav {
+		display: none;
+	}
+	.task-open .phone-nav {
+		background: var(--theme-surface-2);
+	}
+	@media (max-width: 639px) {
+		.phone-nav {
+			display: block;
+			z-index: 5;
+			padding: 10px 0 calc(10px + env(safe-area-inset-bottom, 0px));
+		}
+		.campus-building {
+			padding: 0;
+			gap: 0;
+			align-items: stretch;
+			justify-content: end;
+		}
+		.building-search {
+			display: none;
+		}
+		.building-controls {
+			top: 16px;
+			bottom: auto;
+		}
+		.building-controls :global(.map-ctrl) {
+			display: none;
+		}
+		.campus-building:has(:global(.room-search input:focus)) {
+			margin-bottom: var(--keyboard-inset);
+		}
+		.building-controls {
+			--map-ctrl-size: 44px;
+			--map-ctrl-zoom-h: 88px;
+		}
+		.building-controls :global(.map-ctrl-zoom) {
+			border-radius: 999px;
+		}
+		.building-open .phone-nav {
+			background: var(--theme-surface, #fff);
+		}
+		.building-open:has(:global(.room-search input:focus)) .phone-nav,
+		.building-open:has(:global(.room-search input:focus)) .building-controls {
+			display: none;
+		}
+		@media (max-height: 650px) {
+			.building-controls {
+				display: none;
+			}
+		}
+	}
+</style>

@@ -5,7 +5,7 @@ import { getClassesByCourseCode } from '#lib/functions/classes.remote.js';
 import PlannerStore from '#lib/stores/new/data/PlannerStore.svelte.js';
 import TermStore from '#lib/stores/new/data/TermStore.svelte.js';
 import ToastStore from '#lib/stores/new/ui/ToastStore.svelte.js';
-import type { ClassMapValue } from '#lib/utils/types.js';
+import type { ClassMapValue } from '#lib/utils/types.d.ts';
 
 vi.mock('#lib/functions/terms.remote.js', () => ({ getTerms: vi.fn() }));
 vi.mock('#lib/functions/classes.remote.js', () => ({
@@ -14,16 +14,12 @@ vi.mock('#lib/functions/classes.remote.js', () => ({
 vi.mock('#lib/functions/final-exams.remote.js', () => ({ getFinalExams: vi.fn(async () => []) }));
 vi.mock('#lib/utils/context.js', () => ({
 	getPlannerStore: () => plannerStore,
+	getFriendsStore: () => ({ memberships: [] }),
 	getTermStore: () => termStore,
 	getToast: () => toastStore,
 	getSearchInfo: () => ({}),
 	getEscapeActions: () => ({})
 }));
-
-vi.stubGlobal(
-	'fetch',
-	vi.fn(async () => Response.json({}))
-);
 
 const termStore = new TermStore();
 termStore.init = async () => {};
@@ -52,14 +48,46 @@ describe('PlannerScreen', () => {
 		plannerStore.plans = [];
 		plannerStore.activePlanIdByTerm = {};
 		vi.mocked(getClassesByCourseCode).mockClear();
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => Response.json({}))
+		);
 	});
 
-	test('renders as a dialog with course search and an empty grid', () => {
+	test('starts with course search and the empty timetable illustration', () => {
 		render(PlannerScreen);
-		expect(screen.getByRole('dialog')).toBeTruthy();
+		expect(screen.getByRole('region', { name: 'Class Planner' })).toBeTruthy();
 		expect(screen.getByPlaceholderText(/Search courses/i)).toBeVisible();
-		expect(document.querySelector('.planner-grid')).toBeTruthy();
+		expect(screen.getByText('No classes yet')).toBeVisible();
 		expect(document.querySelectorAll('.planner-block')).toHaveLength(0);
+	});
+
+	test('creates an empty plan on term change and restores the original on return', async () => {
+		render(PlannerScreen);
+		await vi.waitFor(() => expect(plannerStore.activePlan?.termId).toBe(1252));
+		const original = plannerStore.activePlan?.id;
+		termStore.activeTermId = 1253;
+		await vi.waitFor(() => expect(plannerStore.activePlan?.termId).toBe(1253));
+		termStore.activeTermId = 1252;
+		await vi.waitFor(() => expect(plannerStore.activePlan?.id).toBe(original));
+		expect(plannerStore.plans).toHaveLength(2);
+	});
+
+	test('opens the chosen course from the empty plan and returns to the week after adding it', async () => {
+		vi.mocked(getClassesByCourseCode).mockImplementation((async () => [
+			row({ section: 'A' })
+		]) as never);
+		render(PlannerScreen);
+		await vi.waitFor(() => expect(plannerStore.activePlan?.termId).toBe(1252));
+		await fireEvent.input(screen.getByPlaceholderText('Search courses'), {
+			target: { value: 'CMSC 128' }
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: /CMSC 128.*section/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+		expect(await screen.findByRole('button', { name: 'Undo' })).toBeVisible();
+		await fireEvent.click(screen.getByRole('button', { name: 'View plan' }));
+		expect(await screen.findByRole('group', { name: 'Week timetable' })).toBeVisible();
+		vi.mocked(getClassesByCourseCode).mockImplementation((async () => []) as never);
 	});
 
 	test('renders grid blocks and section list for a seeded plan', async () => {
@@ -78,7 +106,29 @@ describe('PlannerScreen', () => {
 				el.textContent?.trim()
 			)
 		).toContain('AB-1L');
-		expect(screen.getByText('All clear')).toBeVisible();
+		expect(screen.getByText('No conflicts')).toBeVisible();
+	});
+
+	test('moves the phone window through Saturday without losing other meetings', async () => {
+		const rows = [
+			row({ schedule: ['MW 07:00AM-08:00AM'] }),
+			row({ id: 2, type: 'LAB', schedule: ['S 01:00PM-03:00PM'] })
+		];
+		vi.mocked(getClassesByCourseCode).mockImplementationOnce((async () => rows) as never);
+		plannerStore.addOffering(rows);
+		render(PlannerScreen);
+		await vi.waitFor(() => expect(document.querySelectorAll('.planner-block')).toHaveLength(3));
+		const visible = () =>
+			[
+				...document.querySelectorAll('.planner-grid__day:not(.outside) .planner-grid__day-label')
+			].map((el) => el.textContent?.trim());
+		await fireEvent.click(screen.getByRole('button', { name: 'Sat, 1 class' }));
+		expect(visible()).toEqual(['Thu', 'Fri', 'Sat']);
+		await fireEvent.click(screen.getByRole('button', { name: 'Mon, 1 class' }));
+		expect(visible()).toEqual(['Mon', 'Tue', 'Wed']);
+		await fireEvent.click(screen.getByRole('button', { name: 'List' }));
+		expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
+		expect(plannerStore.activePlan?.sections).toHaveLength(2);
 	});
 
 	test('shows conflict badge and outlines for overlapping sections', async () => {
@@ -122,6 +172,7 @@ describe('PlannerScreen', () => {
 	});
 
 	test('links the plan to GradeSim for its term', async () => {
+		vi.mocked(getClassesByCourseCode).mockImplementationOnce((async () => [row({})]) as never);
 		plannerStore.addOffering([row({})]);
 		render(PlannerScreen);
 		const link = (await screen.findByText('Open in GradeSim')).closest('a');
@@ -154,6 +205,7 @@ describe('PlannerScreen', () => {
 	});
 
 	test('embedded Open in GradeSim hands the courses to the AMIS frame', async () => {
+		vi.mocked(getClassesByCourseCode).mockImplementationOnce((async () => [row({})]) as never);
 		plannerStore.addOffering([row({})]);
 		const onOpenGradeSim = vi.fn();
 		render(PlannerScreen, { embedded: true, onOpenGradeSim });
@@ -187,7 +239,7 @@ describe('PlannerScreen', () => {
 		await fireEvent.input(search, { target: { value: 'CHEM' } });
 		await fireEvent.keyDown(search, { key: 'Escape' });
 		expect(search.value).toBe('');
-		expect(screen.getByRole('dialog')).toBeTruthy();
+		expect(screen.getByRole('region', { name: 'Class Planner' })).toBeTruthy();
 	});
 
 	test('asks before deleting a plan that has classes', async () => {

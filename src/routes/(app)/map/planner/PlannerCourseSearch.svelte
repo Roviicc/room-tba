@@ -1,5 +1,8 @@
 <script lang="ts">
-	import Search from '@lucide/svelte/icons/search';
+	import LineIcon from '#lib/components/map-chrome/LineIcon.svelte';
+	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import { onDestroy, tick } from 'svelte';
 	import { debounce } from 'es-toolkit';
 	import { SvelteSet } from 'svelte/reactivity';
 	import {
@@ -12,10 +15,21 @@
 	import { getPlannerStore, getTermStore, getToast } from '#lib/utils/context.js';
 	import { readLocalJson, writeLocalJson } from '#lib/utils/locStorage.js';
 	import { fetchPrograms, PLANNER_PROGRAM_KEY } from '#lib/utils/planner/program-courses.js';
-	import type { ClassMapValue } from '#lib/utils/types.js';
+	import type { PlannedSection } from '#lib/utils/planner/types.js';
+	import type { ClassMapValue } from '#lib/utils/types.d.ts';
 	import AmisInstructor from './AmisInstructor.svelte';
 
-	const { externalProgram = '' }: { externalProgram?: string } = $props();
+	const {
+		externalProgram = '',
+		onsearch,
+		onback,
+		onfind
+	}: {
+		externalProgram?: string;
+		onsearch?: (active: boolean) => void;
+		onback?: () => void;
+		onfind?: () => void;
+	} = $props();
 
 	const plannerStore = getPlannerStore();
 	const termStore = getTermStore();
@@ -24,10 +38,20 @@
 	const termId = $derived(plannerStore.activePlan?.termId ?? termStore.activeTermId);
 
 	let query = $state('');
+	let input = $state<HTMLInputElement>();
+	let browsing = $state(false);
+	let undo = $state<{
+		id: string;
+		added: ClassOfferingGroup;
+		previous: ClassOfferingGroup | undefined;
+		reminders: PlannedSection[];
+	} | null>(null);
+	const recent = $derived(undo?.id === plannerStore.activePlan?.id ? undo : null);
 	let courseCode = $state('');
 	const setCourseCode = debounce((value: string) => {
 		courseCode = value.trim();
 	}, 250);
+	onDestroy(() => setCourseCode.cancel());
 	const expanded = new SvelteSet<string>();
 	const planCourses = $derived([
 		...new Set((plannerStore.activePlan?.sections ?? []).map((s) => s.courseCode))
@@ -41,8 +65,22 @@
 	}
 
 	function searchCourse(code: string) {
+		setCourseCode.cancel();
+		expanded.clear();
+		browsing = false;
+		onsearch?.(!!code);
 		query = code;
 		courseCode = code;
+	}
+
+	async function resetSearch(browse = false) {
+		searchCourse('');
+		browsing = browse;
+		onsearch?.(browse);
+		if (!browse) {
+			await tick();
+			input?.focus();
+		}
 	}
 
 	type CourseGroup = {
@@ -85,28 +123,51 @@
 		});
 	}
 
-	function selectedCount(course: CourseGroup): number {
-		return course.offerings.filter((o) =>
-			plannerStore.addedKeys.has(offeringGroupKey(o.courseCode, o.section) ?? '')
-		).length;
-	}
-
 	function toggleExpanded(key: string) {
 		if (expanded.has(key)) expanded.delete(key);
 		else expanded.add(key);
 	}
 
-	function togglePlan(offering: ClassOfferingGroup) {
+	function togglePlan(offering: ClassOfferingGroup, course: CourseGroup) {
 		const key = offeringGroupKey(offering.courseCode, offering.section);
 		if (!key) return;
 		if (plannerStore.addedKeys.has(key)) {
 			plannerStore.removeSections(offering.sections);
+			undo = null;
 		} else {
 			// One section per course: picking a different section of a course you've
 			// already added swaps it in rather than stacking multiple labs (#13).
+			const previous = course.offerings.find((item) =>
+				plannerStore.addedKeys.has(offeringGroupKey(item.courseCode, item.section) ?? '')
+			);
+			const reminders =
+				plannerStore.activePlan?.sections.filter(
+					(section) => section.courseCode === offering.courseCode && section.note
+				) ?? [];
 			plannerStore.replaceCourse(offering.courseCode, offering.sections);
-			toastStore.show(`Added ${offering.courseCode} ${offering.section}`, 'success');
+			const id = plannerStore.activePlan?.id;
+			if (id) undo = { id, added: offering, previous, reminders };
 		}
+	}
+
+	function undoAdd() {
+		if (!recent) return;
+		const { added, previous, reminders } = recent;
+		plannerStore.removeSections(added.sections);
+		if (previous) {
+			plannerStore.addOffering(previous.sections);
+			for (const section of reminders) {
+				if (section.note)
+					plannerStore.updateSectionNote(
+						section.courseCode,
+						section.section,
+						section.type,
+						section.note
+					);
+			}
+		}
+		undo = null;
+		toastStore.show('Change undone', 'success');
 	}
 
 	/** One line per component: "Lec WF 4–5 PM · EAA LH". */
@@ -136,376 +197,428 @@
 	}
 </script>
 
-<aside
-	class="flex min-h-0 min-w-0 flex-col gap-2 [@media(max-width:48rem)]:min-h-auto"
-	aria-label="Search courses"
->
-	<label
-		class="course-search__box flex flex-[0_0_auto] items-center gap-1.5 rounded-lg px-2.5 py-1.5 [@media(max-width:640px)]:px-3 [@media(max-width:640px)]:py-2.5"
-	>
-		<Search size={14} aria-hidden="true" />
+<aside class="course-search" aria-label="Search courses">
+	<div class="heading">
+		<h2>{planCourses.length || query || browsing ? 'Add a class' : 'Add your first class'}</h2>
+		{#if onback && (planCourses.length || query || browsing)}
+			<button
+				type="button"
+				class="link"
+				onclick={() => {
+					searchCourse('');
+					onback();
+				}}>{recent ? 'View plan' : 'Back to plan'}</button
+			>
+		{/if}
+	</div>
+	<label class="course-search__box">
+		<LineIcon name="Search" size={18} />
 		<input
 			id="planner-course-search"
 			type="search"
-			placeholder="Search courses (e.g. CMSC 12)"
+			aria-label="Search courses"
+			placeholder="Search courses"
+			autocomplete="off"
+			bind:this={input}
 			bind:value={query}
-			oninput={() => setCourseCode(query)}
+			onkeydown={(event) => {
+				if (event.key === 'Escape' && event.currentTarget.value) {
+					event.stopPropagation();
+					event.preventDefault();
+					searchCourse('');
+				}
+			}}
+			oninput={(event) => {
+				const value = event.currentTarget.value;
+				browsing = false;
+				expanded.clear();
+				onsearch?.(!!value.trim());
+				if (value.trim()) setCourseCode(value);
+				else searchCourse('');
+			}}
 		/>
 	</label>
-
-	{#if !courseCode || termId == null}
-		<div class="flex flex-col items-start gap-2 px-0.5 py-1">
-			<p
-				class="course-search__hint m-0 text-[0.875rem] leading-[1.4] [@media(max-width:640px)]:text-[0.9375rem]"
-			>
-				Type a course code to see its sections, e.g. <strong>CMSC 12</strong> or
-				<strong>MATH 27</strong>.
-			</p>
-			{#if planCourses.length > 0}
-				<div class="flex flex-wrap gap-1.5" aria-label="Courses in this plan">
-					{#each planCourses as code (code)}
-						<button type="button" class="course-search__chip" onclick={() => searchCourse(code)}>
-							{code}
-						</button>
-					{/each}
-				</div>
-			{/if}
-			<svelte:boundary>
-				{#snippet pending()}{/snippet}
-				{@const programs = await fetchPrograms()}
-				{@const program = programs.find((p) => p.code === programCode)}
-				{@const programCourses =
-					program?.courses.filter((code) => !planCourses.includes(code)) ?? []}
-				{#if programs.length > 0}
-					<label
-						class="course-search__program flex w-full flex-col gap-1 text-[0.8125rem] font-semibold"
-					>
-						Your program
-						<select
-							class="min-h-11 rounded-lg px-2 py-0"
-							value={programCode}
-							onchange={(e) => pickProgram(e.currentTarget.value)}
-						>
-							<option value="">Pick your program</option>
-							{#each programs as p (p.code)}
-								<option value={p.code}>{p.name}</option>
-							{/each}
-						</select>
-					</label>
-					{#if program && programCourses.length > 0}
-						<div class="flex flex-wrap gap-1.5" aria-label="Courses in {program.name}">
-							{#each programCourses as code (code)}
-								<button
-									type="button"
-									class="course-search__chip"
-									onclick={() => searchCourse(code)}
-								>
-									{code}
-								</button>
-							{/each}
-						</div>
-					{/if}
-				{/if}
-			</svelte:boundary>
+	{#if browsing}
+		<div class="letters" role="group" aria-label="Browse courses by first letter">
+			{#each 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' as letter (letter)}
+				<button
+					type="button"
+					class="chip"
+					aria-pressed={courseCode === letter}
+					onclick={() => {
+						expanded.clear();
+						courseCode = letter;
+					}}>{letter}</button
+				>
+			{/each}
 		</div>
-	{:else}
+	{/if}
+	{#if !query.trim() && !browsing}
 		<svelte:boundary>
-			{#snippet pending()}
-				<p
-					class="course-search__note sticky bottom-0 m-0 px-1.5 py-2 text-[0.875rem] font-semibold [@media(max-width:48rem)]:static [@media(max-width:640px)]:text-[0.9375rem]"
-				>
-					Searching…
-				</p>
-			{/snippet}
-			{#snippet failed()}
-				<p
-					class="course-search__note sticky bottom-0 m-0 px-1.5 py-2 text-[0.875rem] font-semibold [@media(max-width:48rem)]:static [@media(max-width:640px)]:text-[0.9375rem]"
-				>
-					Could not load classes.
-				</p>
-			{/snippet}
-			<div
-				class="m-0 min-h-0 gap-1.5 overflow-y-auto p-0 [@media(max-width:48rem)]:overflow-y-visible"
+			{#snippet pending()}<p role="status">Type a course code to find its sections.</p>{/snippet}
+			{@const programs = await fetchPrograms()}
+			{@const program = programs.find((p) => p.code === programCode)}
+			{@const programCourses = program?.courses.filter((code) => !planCourses.includes(code)) ?? []}
+			{#if programs.length}
+				<label class="program"
+					>Your program <span aria-hidden="true">(optional)</span>
+					<select
+						aria-label="Your program"
+						value={programCode}
+						onchange={(e) => pickProgram(e.currentTarget.value)}
+					>
+						<option value="">Pick your program</option>
+						{#each programs as program (program.code)}<option value={program.code}
+								>{program.name}</option
+							>{/each}
+					</select>
+				</label>
+				{#if program && programCourses.length}
+					<div class="chips" aria-label="Courses in {program.name}">
+						{#each programCourses as code (code)}
+							<button type="button" class="chip" onclick={() => searchCourse(code)}>{code}</button>
+						{/each}
+					</div>
+				{/if}
+			{:else}
+				<p>Type a course code to see its sections, e.g. CMSC 12 or MATH 27.</p>
+			{/if}
+		</svelte:boundary>
+		{#if planCourses.length}
+			<div class="chips" aria-label="Courses in this plan">
+				{#each planCourses as code (code)}
+					<button type="button" class="chip" onclick={() => searchCourse(code)}>{code}</button>
+				{/each}
+			</div>
+		{/if}
+		<button type="button" class="primary" onclick={() => resetSearch(true)}
+			><LineIcon name="List" size={16} /> Browse all courses</button
+		>
+		{#if onfind}
+			<button type="button" class="link find" onclick={onfind}
+				><LineIcon name="Sparkles" size={16} /> Find me a schedule</button
 			>
-				<div class="flex flex-col gap-1.5">
-					{#each groupCourses(await plannerStore.classesByCourseCode(termId, courseCode)) as course (course.key)}
-						{@const picked = selectedCount(course)}
-						<div class="course-item overflow-hidden rounded-lg">
+		{/if}
+	{:else if termId == null}
+		<p role="status">Select a term to see its courses.</p>
+	{:else if !browsing && courseCode !== query.trim()}
+		<p role="status">Searching…</p>
+	{:else if courseCode}
+		{#key termId + ':' + courseCode}
+			<svelte:boundary>
+				{#snippet pending()}
+					<p role="status">Searching…</p>
+					{#each [0, 1, 2] as i (i)}<div class="skeleton card" aria-hidden="true"></div>{/each}
+				{/snippet}
+				{#snippet failed(error, reset)}
+					<div class="card message" role="alert">
+						<h3 class="error"><TriangleAlert size={18} /> Couldn’t load courses</h3>
+						<p>Check your connection and try again. Your search is still here.</p>
+						<button type="button" class="primary" onclick={reset}
+							><RefreshCw size={16} /> Try again</button
+						>
+					</div>
+				{/snippet}
+				{@const courses = groupCourses(await plannerStore.classesByCourseCode(termId, courseCode))}
+				{#if courses.length}
+					<div class="results">
+						<span role="status">{courses.length} {courses.length === 1 ? 'course' : 'courses'}</span
+						>
+						<button type="button" class="link" onclick={() => resetSearch(!browsing)}>
+							<LineIcon name={browsing ? 'Close' : 'List'} size={16} />
+							{browsing ? 'Clear' : 'Browse all'}
+						</button>
+					</div>
+					{#each courses as course (course.key)}
+						<div class="course-item card">
 							<button
 								type="button"
 								class="course-item__header"
 								aria-expanded={expanded.has(course.key)}
 								onclick={() => toggleExpanded(course.key)}
 							>
+								<strong>{course.courseCode}</strong>
 								<span
-									class="course-item__code text-[0.875rem] font-bold [@media(max-width:640px)]:text-[0.9375rem]"
+									>{course.offerings.length}
+									{course.offerings.length === 1 ? 'section' : 'sections'}</span
 								>
-									{#if course.courseCode.includes('HK 12')}
-										{course.courseCode}
-										{#if stripHk12Title(course.title)}
-											{' '}({stripHk12Title(course.title)})
-										{/if}
-									{:else}
-										{course.courseCode}
-									{/if}
-								</span>
-								<span
-									class="course-item__meta float-right inline-flex items-center gap-1.5 text-[0.75rem] [@media(max-width:640px)]:text-[0.8125rem]"
+								<span class:expanded={expanded.has(course.key)}
+									><LineIcon name="ChevronRight" size={16} /></span
 								>
-									{#if picked > 0}
-										<span class="course-item__picked rounded-full px-1.5 py-[0.0625rem] font-bold"
-											>{picked} in plan</span
-										>
-									{/if}
-									{course.offerings.length}
-									section{course.offerings.length === 1 ? '' : 's'}
-								</span>
-								{#if course.title}
-									<span
-										class="course-item__title mt-0.5 block overflow-hidden text-[0.8125rem] text-ellipsis whitespace-nowrap [@media(max-width:640px)]:text-[0.875rem]"
-									>
-										{course.title}
-									</span>
-								{/if}
+								{#if course.title}<span class="title"
+										>{course.courseCode === 'HK 12'
+											? stripHk12Title(course.title)
+											: course.title}</span
+									>{/if}
 							</button>
 							{#if expanded.has(course.key)}
-								<ul
-									class="course-item__sections m-0 flex list-none flex-col gap-1 px-2.5 pt-1 pb-2 [@media(max-width:640px)]:gap-2 [@media(max-width:640px)]:px-3 [@media(max-width:640px)]:pt-2 [@media(max-width:640px)]:pb-3"
-								>
-									{#each course.offerings as offering (offering.key)}
-										{@const key = offeringGroupKey(offering.courseCode, offering.section)}
-										{@const added = plannerStore.addedKeys.has(key ?? '')}
-										<li
-											class="flex items-center justify-between gap-2 [@media(max-width:640px)]:gap-3"
-										>
-											<div class="flex min-w-0 flex-col">
-												<span
-													class="section-row__name text-[0.8125rem] font-semibold [@media(max-width:640px)]:text-[0.9375rem]"
-													>{offering.section}</span
-												>
-												{#each offering.sections as row (row.id)}
-													<AmisInstructor
-														term={termId}
-														course={offering.courseCode}
-														section={row.section ?? ''}
-														type={row.type ?? ''}
-														initials={row.instructorInitials}
-													/>
-												{/each}
-												{#each offeringParts(offering) as part, i (i)}
-													<span
-														class="section-row__schedule text-[0.75rem] [@media(max-width:640px)]:text-[0.875rem]"
-														>{part}</span
-													>
-												{/each}
-											</div>
+								{#each course.offerings as offering (offering.key)}
+									{@const key = offeringGroupKey(offering.courseCode, offering.section)}
+									{@const added = plannerStore.addedKeys.has(key ?? '')}
+									<div class="offering">
+										<div class="choice">
+											<strong>Section {offering.section}</strong>
 											<button
 												type="button"
-												class="section-row__toggle"
-												class:section-row__toggle--added={added}
+												class="primary"
+												class:added
 												aria-pressed={added}
 												aria-label={added
-													? `Remove ${offering.courseCode} ${offering.section} from plan`
+													? 'Remove ' + offering.courseCode + ' ' + offering.section + ' from plan'
 													: undefined}
-												onclick={() => togglePlan(offering)}
+												onclick={() => togglePlan(offering, course)}
 											>
-												{added ? '✓ Added' : 'Add'}
+												{#if added}<span aria-hidden="true">✓</span> Added{:else}<LineIcon
+														name="Plus"
+														size={16}
+													/> Add{/if}
 											</button>
-										</li>
-									{/each}
-								</ul>
+										</div>
+										{#each offeringParts(offering) as part, i (i)}
+											{@const row = offering.sections[i]}
+											<p>{part}</p>
+											<AmisInstructor
+												term={termId}
+												course={offering.courseCode}
+												section={row.section ?? ''}
+												type={row.type ?? ''}
+												initials={row.instructorInitials}
+											/>
+										{/each}
+									</div>
+								{/each}
 							{/if}
 						</div>
-					{:else}
-						<p
-							class="course-search__note sticky bottom-0 m-0 px-1.5 py-2 text-[0.875rem] font-semibold [@media(max-width:48rem)]:static [@media(max-width:640px)]:text-[0.9375rem]"
-						>
-							No courses found this term.
-						</p>
 					{/each}
-				</div>
-			</div>
-		</svelte:boundary>
+				{:else}
+					<div class="card message" role="status">
+						<h3><LineIcon name="Search" size={16} /> No matching courses</h3>
+						<p>No courses match your search this term. Check the code or try a different term.</p>
+						<button class="primary" type="button" onclick={() => resetSearch()}
+							><LineIcon name="Close" size={16} /> Clear search</button
+						>
+					</div>
+				{/if}
+			</svelte:boundary>
+		{/key}
+	{/if}
+	{#if recent}
+		<div class="undo card">
+			<LineIcon name="Check" size={16} />
+			<span role="status">Added {recent.added.courseCode} {recent.added.section}</span>
+			<button type="button" class="link" onclick={undoAdd}>Undo</button>
+		</div>
 	{/if}
 </aside>
 
 <style>
-	.course-search__box {
-		border: 1px solid var(--theme-border, hsl(0, 0%, 85%));
-		background: var(--theme-surface, white);
-		color: var(--theme-text-muted, hsl(0, 0%, 45%));
-	}
-
-	.course-search__box:focus-within {
-		border-color: var(--theme-accent-text, hsl(5, 53%, 42%));
-	}
-
-	/* Rules that start with all: unset stay whole here: unlayered, it would
-	   override any utility on the same element. */
-	.course-search__box input {
-		all: unset;
-		flex: 1;
+	.course-search {
 		min-width: 0;
-		font-size: 0.875rem;
-		color: var(--theme-text, hsl(0, 0%, 15%));
+		display: flex;
+		flex-direction: column;
+		gap: 16px;
+		color: var(--theme-text);
+		font-size: 14px;
 	}
-
-	.course-search__hint {
-		color: var(--theme-text-2, hsl(0, 0%, 35%));
+	.heading,
+	.results,
+	.choice,
+	.undo {
+		display: flex;
+		gap: 8px;
+		justify-content: space-between;
+		align-items: center;
 	}
-
-	.course-search__program {
-		color: var(--theme-text-2, hsl(0, 0%, 35%));
+	.heading h2 {
+		font-size: 24px;
+		line-height: 32px;
+		font-weight: 700;
 	}
-
-	.course-search__program select {
-		border: 1px solid var(--theme-border, hsl(0, 0%, 85%));
-		background: var(--theme-surface, white);
-		color: var(--theme-text, hsl(0, 0%, 15%));
-		font: inherit;
-		font-size: 0.875rem;
-		font-weight: 400;
-	}
-
-	.course-search__chip {
-		all: unset;
-		box-sizing: border-box;
-		padding: 0.25rem 0.625rem;
-		border-radius: 999px;
-		background: var(--theme-accent-soft, hsl(5, 53%, 95%));
-		color: var(--theme-accent-text, hsl(5, 53%, 28%));
-		font-size: 0.8125rem;
-		font-weight: 600;
+	button {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
 		cursor: pointer;
+		font-weight: 600;
+		min-height: 32px;
+		border-radius: 12px;
 	}
-
-	.course-search__chip:hover,
-	.course-search__chip:focus-visible {
-		background: var(--theme-accent-soft, hsl(5, 53%, 90%));
+	button:focus-visible,
+	select:focus-visible,
+	.course-search__box:focus-within {
+		outline: 2px solid var(--theme-focus);
+		outline-offset: -2px;
 	}
-
-	.course-search__note {
-		color: var(--theme-text-2, hsl(0, 0%, 28%));
-		background: var(--theme-surface, hsl(0, 0%, 100%));
-		border-top: 1px solid var(--theme-border, hsl(0, 0%, 90%));
+	.link {
+		color: var(--theme-accent-text);
+		padding: 0 8px;
+		flex: none;
 	}
-
-	.course-item {
-		border: 1px solid var(--theme-border, hsl(0, 0%, 90%));
-		background: var(--theme-surface, white);
+	.link:hover,
+	.chip:hover,
+	.chip[aria-pressed='true'] {
+		background: var(--theme-accent-soft);
+		color: var(--theme-accent-text);
 	}
-
-	.course-item__header {
-		all: unset;
-		box-sizing: border-box;
+	.course-search__box {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding: 0 12px;
+		height: 40px;
+		border-radius: 12px;
+		border: 1px solid var(--theme-border-strong);
+		background: var(--theme-surface);
+		color: var(--theme-text-2);
+	}
+	input {
+		border: 0;
+		outline: none;
+		font-size: 16px;
+		color: var(--theme-text);
+		width: 100%;
+		min-width: 0;
+		height: 100%;
+	}
+	input::placeholder {
+		color: var(--theme-text-2);
+	}
+	.program {
+		font-weight: 600;
+		color: var(--theme-text-2);
+		margin-top: 8px;
+	}
+	select {
 		display: block;
 		width: 100%;
-		padding: 0.5rem 0.625rem;
-		cursor: pointer;
+		font-size: 16px;
+		color: var(--theme-text);
+		background: var(--theme-surface);
+		font-weight: 400;
+		margin-top: 6px;
+		border-radius: 12px;
+		border: 1px solid var(--theme-border);
+		height: 40px;
+		padding: 0 8px;
 	}
-
-	.course-item__header:hover,
-	.course-item__header:focus-visible {
-		background: var(--theme-accent-soft, hsl(5, 53%, 98%));
-	}
-
-	.course-item__code {
-		color: var(--theme-text, hsl(0, 0%, 12%));
-	}
-
-	.course-item__meta {
-		color: var(--theme-text-muted, hsl(0, 0%, 50%));
-	}
-
-	.course-item__picked {
-		background: hsl(140, 60%, 94%);
-		color: hsl(140, 60%, 25%);
-	}
-
-	.course-item__title {
-		color: var(--theme-text-muted, hsl(0, 0%, 40%));
-	}
-
-	.course-item__sections {
-		border-top: 1px solid var(--theme-border, hsl(0, 0%, 93%));
-	}
-
-	.section-row__name {
-		color: var(--theme-text, hsl(0, 0%, 20%));
-	}
-
-	.section-row__schedule {
-		color: var(--theme-text-muted, hsl(0, 0%, 45%));
-	}
-
-	.section-row__toggle {
-		all: unset;
-		box-sizing: border-box;
-		flex-shrink: 0;
-		min-width: 2rem;
-		padding: 0.1875rem 0.5rem;
-		border: 1px solid hsl(5, 53%, 82%);
-		border-radius: 999px;
-		text-align: center;
-		font-size: 0.75rem;
-		font-weight: 600;
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-		cursor: pointer;
-	}
-
-	.section-row__toggle:hover,
-	.section-row__toggle:focus-visible {
-		background: var(--theme-accent-soft, hsl(5, 53%, 96%));
-	}
-
-	.section-row__toggle--added,
-	.section-row__toggle--added:hover,
-	.section-row__toggle--added:focus-visible {
-		background: hsl(140, 45%, 30%);
-		border-color: hsl(140, 45%, 30%);
+	.primary {
+		background: var(--theme-accent-fill);
 		color: white;
+		min-height: 38px;
+		width: 100%;
 	}
-
-	/* --- Mobile (phones): readable rows and ≥44px tap targets for the search
-     field, course headers, and Add/✓ toggles. --- */
-	@media (max-width: 640px) {
-		/* 1rem input avoids the iOS focus zoom; roomier field overall. */
-		.course-search__box input {
-			font-size: 1rem;
-		}
-
-		.course-item__header {
-			min-height: 2.75rem;
-			padding: 0.75rem;
-		}
-
-		.section-row__toggle {
-			display: inline-flex;
-			align-items: center;
-			justify-content: center;
-			min-width: 3.5rem;
-			min-height: 2.5rem;
-			padding: 0 0.875rem;
-			font-size: 0.875rem;
-		}
-
-		.course-search__chip {
-			min-height: 2.25rem;
-			display: inline-flex;
-			align-items: center;
-			font-size: 0.9375rem;
-		}
+	.primary:hover {
+		filter: brightness(1.12);
 	}
-
-	/* The planner stacks this panel above the week grid below 48rem. Let its
-     results take their natural height so the grid cannot paint over a course
-     header and capture its tap. The planner body owns vertical scrolling. */
-	@media (max-width: 48rem) {
-		/* With the list unscrolled, sticky would pin the "Showing X of Y" note to
-       the planner-body scrollport and paint it over course rows; keep it in
-       flow at the end of the list instead. */
-		.course-search__note {
-			border-top: 0;
+	.find {
+		margin-top: -8px;
+	}
+	.chips,
+	.letters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+	}
+	.chip {
+		background: var(--theme-surface);
+		padding: 0 10px;
+		min-width: 32px;
+	}
+	.card {
+		background: var(--theme-surface);
+		border-radius: 16px;
+		box-shadow: var(--shadow-card, var(--shadow-md));
+		padding: 0 16px;
+	}
+	.results {
+		color: var(--theme-text-2);
+		font-weight: 600;
+		margin-bottom: -10px;
+	}
+	.course-item__header {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto 16px;
+		gap: 8px 14px;
+		padding: 16px 0;
+		width: 100%;
+		text-align: left;
+		font-weight: 400;
+		color: var(--theme-text-2);
+	}
+	.title {
+		grid-column: 1/-1;
+	}
+	.expanded {
+		transform: rotate(90deg);
+	}
+	strong,
+	h3 {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		font-size: 16px;
+		font-weight: 600;
+		line-height: 22px;
+		color: var(--theme-text);
+		overflow-wrap: anywhere;
+	}
+	.offering {
+		border-top: 1px solid var(--theme-border);
+		padding: 10px 0 22px;
+	}
+	.offering .primary {
+		width: 90px;
+		min-height: 36px;
+		flex: none;
+	}
+	.offering .added {
+		background: var(--theme-green-soft, #effdf4);
+		color: var(--theme-green-text, var(--color-ok));
+	}
+	p {
+		margin-top: 8px;
+		color: var(--theme-text-2);
+		line-height: 20px;
+	}
+	.undo {
+		position: sticky;
+		bottom: 6px;
+		padding-block: 10px;
+		font-weight: 600;
+	}
+	.undo span {
+		margin-right: auto;
+	}
+	.message {
+		padding: 18px 16px;
+	}
+	.message p {
+		margin: 16px 0 28px;
+	}
+	.error {
+		color: var(--theme-danger-text, var(--color-bad));
+	}
+	.skeleton {
+		height: 84px;
+		background: var(--theme-surface);
+	}
+	.skeleton::before,
+	.skeleton::after {
+		content: '';
+		display: block;
+		border-radius: 4px;
+		height: 14px;
+		margin-top: 18px;
+		width: 48%;
+		background: var(--theme-surface-3);
+	}
+	.skeleton::after {
+		width: 78%;
+	}
+	@media (max-width: 359px) {
+		.heading h2 {
+			font-size: 20px;
 		}
 	}
 </style>

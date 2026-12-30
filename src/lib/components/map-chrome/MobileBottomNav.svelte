@@ -2,128 +2,79 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import AppMenu from '../status-bar/AppMenu.svelte';
-	import mapIcon from '../../../assets/icons/map.svg?url';
-	import plannerIcon from '../../../assets/icons/planner.svg?url';
+	import { activeDestination } from './student-navigation.js';
 
 	const links = [
-		{ href: resolve('map'), label: 'Map', icon: mapIcon, routeId: '/(app)/map' },
-		{
-			href: resolve('map/planner'),
-			label: 'Planner',
-			icon: plannerIcon,
-			routeId: '/(app)/map/planner'
-		}
+		{ href: resolve('map'), label: 'Map' },
+		{ href: resolve('map/today'), label: 'Today' },
+		{ href: resolve('map/planner'), label: 'Planner' }
 	];
-	const onPlanner = $derived(page.route.id?.startsWith('/(app)/map/planner') ?? false);
+	let menuOpen = $state(false);
+	const current = $derived(menuOpen ? null : activeDestination(page.route.id));
 </script>
 
-<nav
-	class="mobile-bottom-nav pointer-events-auto box-border grid min-h-[3.75rem] w-full grid-cols-[1fr_1fr_1fr] items-center gap-x-[0.15rem] p-[0.4rem_0.4rem_calc(0.4rem+env(safe-area-inset-bottom,0px))]"
-	aria-label="Primary"
->
+<nav class="mobile-bottom-nav" aria-label="Primary">
 	{#each links as link (link.href)}
-		{@const active = onPlanner === (link.routeId === '/(app)/map/planner')}
-		<a
-			href={link.href}
-			class="mobile-bottom-nav__item m-0 flex min-h-12 min-w-0 cursor-pointer flex-col items-center justify-center gap-[0.2rem] rounded-xl border-none px-[0.1rem] py-[0.3rem] no-underline"
-			class:mobile-bottom-nav__item--active={active}
-			aria-current={active ? 'page' : undefined}
-		>
-			<img
-				src={link.icon}
-				alt=""
-				width="24"
-				height="24"
-				decoding="async"
-				class="h-6 w-6 opacity-[0.92]"
-			/>
-			<span class="max-w-full overflow-hidden text-ellipsis whitespace-nowrap">{link.label}</span>
+		{@const active = current === link.label}
+		<a href={link.href} aria-current={active ? 'page' : undefined}>
+			<span
+				aria-hidden="true"
+				style:--icon={`url(/ui/${link.label.toLowerCase()}-${active ? 'filled' : 'line'}.svg)`}
+			></span>
+			{link.label}
 		</a>
 	{/each}
-	<AppMenu />
+	<AppMenu mobile bind:open={menuOpen} />
 </nav>
 
 <style>
 	.mobile-bottom-nav {
-		border: none;
-		border-top: 1px solid var(--theme-border, #f0eaeb);
+		pointer-events: auto;
+		margin-inline: auto;
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		width: min(100% - 32px, 416px);
+		padding: 4px;
+		height: 60px;
 		background: var(--theme-surface, #fff);
-		box-shadow: 0 -2px 12px rgb(0 0 0 / 0.06);
+		border-radius: 999px;
+		box-shadow:
+			0 2px 8px #170b061a,
+			0 8px 24px #170b0612;
 	}
-
-	.mobile-bottom-nav__item {
-		background: transparent;
-		color: var(--theme-text, #3a3032);
-		font: inherit;
-		font-size: 0.625rem;
-		font-weight: 500;
-		line-height: 1.1;
-	}
-
-	.mobile-bottom-nav__item--active {
-		background: var(--theme-accent-soft, #feeaea);
-		color: var(--theme-accent-text, #8d1437);
-	}
-
-	.mobile-bottom-nav__item--active img {
-		filter: invert(14%) sepia(62%) saturate(2800%) hue-rotate(325deg) brightness(85%) contrast(95%);
-	}
-
-	:global(:root[data-theme='dark']) .mobile-bottom-nav__item img {
-		filter: invert(1);
-	}
-
-	/* AppMenu ships its own chip styling for the status bar; here it has to read
-     as the fifth tab, so strip the chip chrome and match .mobile-bottom-nav__item. */
-	.mobile-bottom-nav :global(.app-menu) {
-		display: flex;
-		min-width: 0;
-		justify-content: center;
-		/* The wrapper is the grid cell; stretch it so the trigger can fill the same
-       row box as the sibling tabs and their labels sit on one baseline. */
-		align-self: stretch;
-	}
-
+	.mobile-bottom-nav a,
 	.mobile-bottom-nav :global(.app-menu__trigger) {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		gap: 0.2rem;
 		width: 100%;
-		min-width: 0;
-		/* map-chrome-chip pins a fixed height; unpin it so the trigger grows to the
-       same 58px as its siblings instead of sitting 10px short. */
-		height: 100%;
-		min-height: 3rem;
-		margin: 0;
-		padding: 0.3rem 0.1rem;
-		border: none;
-		border-radius: 0.75rem;
+		height: 52px;
+		gap: 2px;
+		border: 0;
+		border-radius: 999px;
 		background: transparent;
-		box-shadow: none;
-		color: var(--theme-text, #3a3032);
-		font: inherit;
-		font-size: 0.625rem;
-		font-weight: 500;
-		line-height: 1.1;
+		text-decoration: none;
+		color: var(--theme-text, #211b1a);
+		font:
+			600 12px/16px Figtree,
+			sans-serif;
 	}
-
-	.mobile-bottom-nav :global(.app-menu__trigger svg) {
-		width: 1.5rem;
-		height: 1.5rem;
-		opacity: 0.92;
+	.mobile-bottom-nav a:hover,
+	.mobile-bottom-nav :global(.app-menu__trigger:hover) {
+		background: var(--theme-surface-2, #f5f2f2);
 	}
-
-	.mobile-bottom-nav :global(.app-menu__trigger span) {
-		overflow: hidden;
-		max-width: 100%;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
+	.mobile-bottom-nav a[aria-current],
 	.mobile-bottom-nav :global(.app-menu__trigger[aria-expanded='true']) {
-		background: var(--theme-accent-soft, #feeaea);
-		color: var(--theme-accent-text, #8d1437);
+		background: var(--theme-surface-3, #ebe7e6);
+		color: var(--theme-accent-text, #801919);
+	}
+	.mobile-bottom-nav a span,
+	.mobile-bottom-nav :global(.profile-icon) {
+		display: block;
+		width: 24px;
+		height: 24px;
+		background: currentColor;
+		mask: var(--icon) center/contain no-repeat;
 	}
 </style>

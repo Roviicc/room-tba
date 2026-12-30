@@ -1,16 +1,9 @@
 <script lang="ts">
-	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
-	import GraduationCap from '@lucide/svelte/icons/graduation-cap';
-	import Share2 from '@lucide/svelte/icons/share-2';
 	import ImageDown from '@lucide/svelte/icons/image-down';
-	import Pencil from '@lucide/svelte/icons/pencil';
-	import Copy from '@lucide/svelte/icons/copy';
-	import Plus from '@lucide/svelte/icons/plus';
-	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import Users from '@lucide/svelte/icons/users';
+	import LineIcon from '#lib/components/map-chrome/LineIcon.svelte';
 	import { fly } from 'svelte/transition';
 	import { trapFocus } from '#lib/utils/focus-trap.js';
-	import { fullScreenDismiss, fullScreenReveal } from '#lib/utils/motion.js';
+	import { fullScreenReveal } from '#lib/utils/motion.js';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { getFinalExams } from '#lib/functions/final-exams.remote.js';
@@ -50,8 +43,8 @@
 	import PlannerFindSchedule from './PlannerFindSchedule.svelte';
 	import PlannerGrid from './PlannerGrid.svelte';
 	import type { ClassOfferingGroup } from '#lib/utils/class-offering-groups.js';
-	import type { ClassMapValue, FinalExamRow } from '#lib/utils/types.js';
-	import { onMount, tick } from 'svelte';
+	import type { ClassMapValue, FinalExamRow } from '#lib/utils/types.d.ts';
+	import { onMount, tick, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 
 	const {
@@ -66,6 +59,8 @@
 
 	const reducedMotion = new MediaQuery('(prefers-reduced-motion: reduce)');
 
+	const phone = new MediaQuery('(max-width:719px)');
+	const tablet = new MediaQuery('(min-width:720px) and (max-width:1023px)');
 	const plannerStore = getPlannerStore();
 	const friendsStore = getFriendsStore();
 	const termGroups = $derived(
@@ -126,23 +121,10 @@
 
 	// Write fresh rooms and times into the saved plan once per open.
 	onMount(async () => {
+		const current = plan?.id;
 		const { rows, fetchedCourses } = await courseClasses;
-		if (fetchedCourses.size > 0) plannerStore.refreshActivePlan(rows, fetchedCourses);
-	});
-	const offerings = $derived.by(() => {
-		const seen = new Map<string, { courseCode: string; section: string; titles: string[] }>();
-		for (const s of plan?.sections ?? []) {
-			const key = `${s.courseCode}::${s.section}`;
-			if (!seen.has(key)) {
-				seen.set(key, {
-					courseCode: s.courseCode,
-					section: s.section,
-					titles: []
-				});
-			}
-			if (s.courseTitle) seen.get(key)?.titles.push(s.courseTitle);
-		}
-		return [...seen.values()];
+		if (plan?.id === current && fetchedCourses.size > 0)
+			plannerStore.refreshActivePlan(rows, fetchedCourses);
 	});
 	// Group a course's components (LEC + its lab/recit) so the list visually
 	// links them as one enrollment unit. Excludes stale rows (shown separately).
@@ -227,6 +209,8 @@
 
 	function useSchedule(groups: ClassOfferingGroup[]) {
 		for (const group of groups) swapSection(group.courseCode, group.sections);
+		finder.close();
+		view = 'week';
 		toastStore.show('Schedule applied', 'success');
 	}
 
@@ -331,7 +315,38 @@
 	// buttons stay visible but disabled before then so the affordance is known.
 	const hasSchedule = $derived((plan?.sections ?? []).some((s) => !s.stale && !isUnscheduled(s)));
 
-	// --- Rename -------------------------------------------------------------
+	const populated = $derived(!!plan?.sections.length);
+	const changesUntil = $derived(changeOfMatriculationLabel(termStore.activeTermId));
+	let view = $derived.by((): 'week' | 'list' | 'search' => {
+		void plan?.id;
+		return 'week';
+	});
+	let plansMenu: HTMLDetailsElement;
+	let actionsMenu: HTMLDetailsElement;
+	let finder: HTMLDialogElement;
+
+	function dismissMenus(event?: Event) {
+		if (
+			!(event?.target instanceof Node && plansMenu?.contains(event.target)) &&
+			!renaming &&
+			plansMenu
+		)
+			plansMenu.open = false;
+		if (!(event?.target instanceof Node && actionsMenu?.contains(event.target)) && actionsMenu)
+			actionsMenu.open = false;
+	}
+
+	async function openSearch() {
+		view = 'search';
+		await tick();
+		screenEl?.querySelector<HTMLInputElement>('#planner-course-search')?.focus();
+	}
+
+	function backToPlan() {
+		view = 'week';
+		tick().then(() => screenEl?.querySelector<HTMLButtonElement>('.add-class')?.focus());
+	}
+
 	let renaming = $derived.by(() => {
 		void plan?.id;
 		return false;
@@ -352,6 +367,16 @@
 	}
 
 	function onEscape() {
+		if (finder?.open) {
+			finder.close();
+			return;
+		}
+		if (!renaming && (actionsMenu?.open || plansMenu?.open)) {
+			const target = actionsMenu?.open ? actionsMenu : plansMenu;
+			dismissMenus();
+			target?.querySelector('summary')?.focus();
+			return;
+		}
 		const el = document.activeElement;
 		if (el instanceof HTMLInputElement && screenEl?.contains(el)) {
 			if (renaming) {
@@ -364,7 +389,8 @@
 			}
 			return;
 		}
-		close();
+		if (view === 'search') backToPlan();
+		else close();
 	}
 
 	async function startRename(tabPlan?: { id: string; label: string }) {
@@ -380,7 +406,7 @@
 	}
 
 	function commitRename() {
-		if (!plan) return;
+		if (!plan || !renaming) return;
 		plannerStore.renamePlan(plan.id, renameDraft);
 		renaming = false;
 	}
@@ -393,885 +419,1234 @@
 	// Focus + select the rename field the moment it appears.
 	function autofocus(node: HTMLInputElement) {
 		node.focus();
+		node.select();
 	}
 
+	let initialized = $state(false);
 	onMount(async () => {
 		await termStore.init();
 		plannerStore.init();
-		plannerStore.ensurePlanForActiveTerm();
+		initialized = true;
+	});
+
+	$effect(() => {
+		if (initialized && termStore.activeTermId != null)
+			untrack(plannerStore.ensurePlanForActiveTerm);
 	});
 
 	$effect(() => {
 		if (!screenEl) return;
-		return trapFocus(screenEl, { onEscape });
+		if (embedded) return trapFocus(screenEl, { onEscape });
+		// The page shares navigation with the map. Only the embedded dialog owns Tab.
+		const root = screenEl;
+		const handleKey = (event: KeyboardEvent) => {
+			if (event.key !== 'Escape' || event.defaultPrevented) return;
+			event.stopPropagation();
+			onEscape();
+		};
+		root.addEventListener('keydown', handleKey);
+		return () => root.removeEventListener('keydown', handleKey);
 	});
 </script>
 
+<svelte:window onpointerdown={dismissMenus} onfocusin={dismissMenus} />
+
+{#snippet gradeSim()}
+	<a
+		class="action gradesim"
+		href={gradesimUrl ?? 'https://gradesim.uplb.tools'}
+		target="_blank"
+		rel="external noopener"
+		onclick={(event) => {
+			const payload = embedded && onOpenGradeSim && plan ? gradesimTakePayload(plan) : null;
+			if (!payload) return;
+			event.preventDefault();
+			onOpenGradeSim?.(payload);
+		}}
+	>
+		<LineIcon name="External" size={16} />
+		<span>{gradesimUrl ? 'Open in GradeSim' : 'Open GradeSim'}</span>
+	</a>
+{/snippet}
+
+{#snippet addClass()}
+	<button type="button" class="action primary add-class" onclick={openSearch}
+		><LineIcon name="Plus" size={16} /> Add a class</button
+	>
+{/snippet}
+
+{#snippet findSchedule()}
+	<button type="button" class="action find-schedule" onclick={() => finder.showModal()}>
+		<LineIcon name="Sparkles" size={16} />
+		<span class="full">Find me a schedule</span><span class="short">Find schedule</span>
+	</button>
+{/snippet}
+
+{#snippet legend()}
+	<div class="legend" aria-label="Block colors">
+		<span><i style="background:var(--lec)"></i> Lecture</span>
+		<span><i style="background:var(--lab)"></i> Lab</span>
+		<span><i style="background:var(--rec)"></i> Recitation</span>
+	</div>
+{/snippet}
+
+{#snippet grid(rows: ClassMapValue[], resolved: string[])}
+	<PlannerGrid
+		sections={plan?.sections ?? []}
+		conflicts={plannerStore.conflicts}
+		alternatives={rows}
+		resolvedAlternativeCourses={resolved}
+		{embedded}
+		onremove={plannerStore.removeOffering}
+		onopenroom={openRoom}
+		onswap={swapSection}
+	/>
+{/snippet}
+
 <div
 	bind:this={screenEl}
-	class="planner-screen pointer-events-auto flex min-h-0 max-w-full min-w-0 flex-auto flex-col self-stretch overflow-x-clip [@media(max-height:30rem)]:overflow-y-auto [@media(max-height:30rem)]:overscroll-contain [@media(max-width:640px)]:overflow-y-auto [@media(max-width:640px)]:overscroll-contain"
-	role="dialog"
-	aria-modal="true"
-	aria-labelledby="planner-screen-title"
+	class="planner-screen"
+	class:embedded
+	role={embedded ? 'dialog' : 'region'}
+	aria-modal={embedded || undefined}
+	aria-label="Class Planner"
 	in:fly={fullScreenReveal(reducedMotion.current)}
 >
-	<header
-		class="planner-header flex min-w-0 shrink-0 items-center gap-2 px-2.5 pt-[calc(env(safe-area-inset-top,0px)+0.375rem)] pb-1.5 [@media(max-width:640px)]:flex-wrap [@media(max-width:640px)]:gap-x-1.5 [@media(max-width:640px)]:gap-y-1 [@media(max-width:640px)]:pr-2 [@media(max-width:640px)]:pl-1.5"
-	>
-		<button
-			type="button"
-			class="planner-back"
-			onclick={close}
-			aria-label={embedded ? 'Close planner' : 'Back to map'}
-			title={embedded ? 'Close planner' : 'Back to map'}
-		>
-			<ChevronLeft size={18} aria-hidden="true" />
-			<span class="[@media(max-width:640px)]:hidden"
-				>{embedded ? 'Close planner' : 'Back to map'}</span
-			>
-		</button>
-		<h1
-			class="planner-title m-0 min-w-0 flex-auto overflow-hidden text-[0.9375rem] leading-[1.2] font-bold text-ellipsis whitespace-nowrap [@media(max-width:640px)]:flex-none [@media(max-width:640px)]:text-[1rem]"
-			id="planner-screen-title"
-		>
-			Class Planner
-		</h1>
-		{#if termStore.terms.length > 0}
-			<TermSelector variant="chip" />
-		{/if}
-		{#if plan}
-			<div
-				class="flex flex-none flex-wrap gap-2 [@media(max-width:640px)]:flex-[1_0_100%] [@media(max-width:640px)]:gap-1.5 [@media(max-width:640px)]:px-0.5 [@media(max-width:640px)]:pt-0 [@media(max-width:640px)]:pb-0.5"
-			>
-				<button
-					type="button"
-					class="planner-action"
-					onclick={copyShareLink}
-					disabled={!hasSchedule}
-					aria-label="Share plan"
-					title={hasSchedule ? 'Copy a link that reopens this plan' : 'Add a scheduled class first'}
+	<header class="planner-header">
+		<div class="plan-choice">
+			{#if embedded}
+				<button class="action square" type="button" aria-label="Close planner" onclick={close}
+					><LineIcon name="Close" size={16} /></button
 				>
-					<Share2 size={15} aria-hidden="true" />
-					<span>Share</span>
-				</button>
-				<a class="planner-action" href={friendsHref} title="See when your friends are free">
-					<Users size={15} aria-hidden="true" />
-					<span>Friends</span>
-				</a>
-				<button
-					type="button"
-					class="planner-action"
-					onclick={downloadIcs}
-					disabled={!hasSchedule}
-					aria-label="Add to Google Calendar"
-					title={hasSchedule
-						? 'Downloads an .ics file you can import into Google Calendar, Apple Calendar, or Outlook'
-						: 'Add a scheduled class first'}
-				>
-					<GoogleCalendarIcon size={15} />
-					<span class="[@media(max-width:640px)]:hidden">Add to Google Calendar</span>
-					<span class="hidden [@media(max-width:640px)]:inline">Calendar</span>
-				</button>
-				<button
-					type="button"
-					class="planner-action"
-					onclick={saveAsImage}
-					disabled={!hasSchedule || exportingImage}
-					aria-label="Save image"
-					title={hasSchedule ? 'Download the timetable as an image' : 'Add a scheduled class first'}
-				>
-					<ImageDown size={15} aria-hidden="true" />
-					<span class="[@media(max-width:640px)]:hidden">
-						{exportingImage ? 'Saving…' : 'Save image'}
-					</span>
-					<span class="hidden [@media(max-width:640px)]:inline">
-						{exportingImage ? 'Saving…' : 'Image'}
-					</span>
-				</button>
-				{#if gradesimUrl}
-					<a
-						class="planner-action"
-						href={gradesimUrl}
-						target="_blank"
-						rel="external noopener"
-						title="Add these courses to this term in your GradeSim plan"
-						onclick={(event) => {
-							const payload = embedded && onOpenGradeSim && plan ? gradesimTakePayload(plan) : null;
-							if (!payload) return;
-							event.preventDefault();
-							onOpenGradeSim(payload);
-						}}
+			{/if}
+			<details class="menu plans" bind:this={plansMenu}>
+				<summary aria-label="Choose or manage plans">
+					<span class="truncate"
+						>{plan?.label === 'Untitled Plan 1' && plannerStore.plansForTerm.length === 1
+							? 'My classes'
+							: plan?.label || 'My classes'}</span
 					>
-						<GraduationCap size={15} aria-hidden="true" />
-						<span class="[@media(max-width:640px)]:hidden">Open in GradeSim</span>
-						<span class="hidden [@media(max-width:640px)]:inline">GradeSim</span>
-					</a>
-				{/if}
+					<LineIcon name="ChevronDown" size={16} />
+				</summary>
+				<div class="popover">
+					<div role="tablist" aria-label="Plans">
+						{#each plannerStore.plansForTerm as tabPlan (tabPlan.id)}
+							<div class="plan-row" class:active={tabPlan.id === plan?.id}>
+								{#if renaming && tabPlan.id === plan?.id}
+									<input
+										bind:value={renameDraft}
+										onkeydown={onRenameKeydown}
+										onblur={commitRename}
+										use:autofocus
+										aria-label="Rename plan"
+										maxlength="40"
+									/>
+								{:else}
+									<button
+										type="button"
+										class="plan-name"
+										role="tab"
+										aria-selected={tabPlan.id === plan?.id}
+										onclick={() => {
+											plannerStore.selectPlan(tabPlan.id);
+											dismissMenus();
+										}}
+									>
+										<span class="truncate">{tabPlan.label}</span>
+										{#if sharedPlanIds.has(tabPlan.id)}<LineIcon name="Friends" size={16} /><span
+												class="sr-only">Shared with friends</span
+											>{/if}
+									</button>
+									<button
+										type="button"
+										aria-label="Rename {tabPlan.label}"
+										onclick={() => startRename(tabPlan)}><LineIcon name="Edit" size={16} /></button
+									>
+									<button
+										type="button"
+										aria-label="Duplicate {tabPlan.label}"
+										onclick={() => plannerStore.duplicatePlan(tabPlan.id)}
+										><LineIcon name="Copy" size={16} /></button
+									>
+									<button
+										type="button"
+										aria-label="Delete {tabPlan.label}"
+										onclick={() => deletePlan(tabPlan)}><LineIcon name="Delete" size={16} /></button
+									>
+								{/if}
+							</div>
+						{/each}
+					</div>
+					<button
+						class="action"
+						type="button"
+						onclick={() => {
+							plannerStore.createPlan();
+							dismissMenus();
+						}}><LineIcon name="Plus" size={16} /> New plan</button
+					>
+				</div>
+			</details>
+		</div>
+		{#if termStore.terms.length > 0}
+			<div class="term"><TermSelector variant="chip" /></div>
+		{/if}
+		{#if populated && view !== 'search'}
+			<div role="group" aria-label="Plan view" class="views">
+				<button type="button" aria-pressed={view === 'week'} onclick={() => (view = 'week')}
+					>Week</button
+				>
+				<button type="button" aria-pressed={view === 'list'} onclick={() => (view = 'list')}
+					>List</button
+				>
 			</div>
 		{/if}
-	</header>
-
-	<details class="planner-notice group/notice shrink-0">
-		<summary
-			class="planner-disclaimer m-0 flex cursor-pointer list-none items-center gap-1.5 px-3 py-1.5 text-[0.8125rem]/[1.35] font-semibold after:ml-auto after:size-[0.4rem] after:flex-none after:[transform:rotate(45deg)_translateY(-0.1rem)] after:content-[''] group-open/notice:after:[transform:rotate(-135deg)] [@media(max-width:640px)]:min-h-8 [@media(max-width:640px)]:px-2.5 [@media(max-width:640px)]:py-1"
-		>
-			<span class="min-w-0 [@media(max-width:640px)]:group-not-open/notice:truncate">
-				{COURSE_CHANGE_DISCLAIMER}{changeOfMatriculationLabel(termStore.activeTermId)
-					? ` (${changeOfMatriculationLabel(termStore.activeTermId)})`
-					: ''}
-			</span>
-		</summary>
-		<p
-			class="planner-save-note m-0 px-3 pt-0 pb-2 text-[0.8125rem]/[1.35] [@media(max-width:640px)]:px-2.5"
-			role="note"
-		>
-			Plans save automatically on this device. Use <strong>Share</strong> to copy a link you can
-			reopen anywhere or send to someone, or <strong>Friends</strong> to compare schedules with a group.
-		</p>
-		<p
-			class="planner-save-note m-0 px-3 pt-0 pb-2 text-[0.8125rem]/[1.35] [@media(max-width:640px)]:px-2.5"
-			role="note"
-		>
-			<strong>Why a class may be missing from your day's stops.</strong>
-			{ROOM_SCHEDULE_SCOPE_NOTE}
-		</p>
-	</details>
-
-	<div
-		class="flex flex-wrap gap-2 px-3 py-2 text-[0.8125rem]"
-		data-amis-connect
-		data-term={plan?.termId ?? termStore.activeTermId}
-	>
-		<a
-			class="underline underline-offset-[0.15em]"
-			href="https://gradesim.uplb.tools"
-			target="_blank"
-			rel="noopener"
-		>
-			Install GradeSim to see professors from your AMIS session.
-		</a>
-		<span>Imported names stay on this device.</span>
-	</div>
-
-	<div
-		class="planner-tabs flex shrink-0 gap-0.5 overflow-x-auto pt-1 [@media(max-width:640px)]:min-h-11"
-		role="tablist"
-		aria-label="Plans"
-	>
-		{#each plannerStore.plansForTerm as tabPlan (tabPlan.id)}
-			<div
-				class={[
-					'planner-tab-item flex w-52 max-w-[13rem] min-w-30 flex-[0_1_13rem] items-stretch rounded-t-lg rounded-b-none',
-					tabPlan.id === plan?.id &&
-						'relative z-1 -mb-px [@media(max-width:640px)]:w-auto [@media(max-width:640px)]:max-w-none [@media(max-width:640px)]:flex-none'
-				]}
-				class:planner-tab-item--active={tabPlan.id === plan?.id}
-				{@attach (tab) => {
-					if (tabPlan.id === plan?.id) {
-						tab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-					}
-				}}
-			>
-				{#if renaming && tabPlan.id === plan?.id}
-					<input
-						class="planner-tab planner-tab--rename"
-						bind:value={renameDraft}
-						onkeydown={onRenameKeydown}
-						onblur={commitRename}
-						use:autofocus
-						aria-label="Rename plan"
-						maxlength="40"
-					/>
-				{:else}
+		<div class="tools">
+			{#if !embedded}
+				<a
+					class="action friends"
+					href={friendsHref}
+					aria-label="Friends"
+					title="See when your friends are free"
+				>
+					<LineIcon name="Friends" size={18} /> <span>Friends</span>
+				</a>
+			{/if}
+			<details class="menu more" bind:this={actionsMenu}>
+				<summary class="action square" aria-label="More plan actions"
+					><LineIcon name="More" size={20} /></summary
+				>
+				<div class="popover">
 					<button
 						type="button"
-						role="tab"
-						class="planner-tab"
-						aria-selected={tabPlan.id === plan?.id}
-						onclick={() => plannerStore.selectPlan(tabPlan.id)}
-						ondblclick={() => startRename(tabPlan)}
+						class="action"
+						onclick={copyShareLink}
+						disabled={!hasSchedule}
+						aria-label="Share plan"><LineIcon name="Share" size={16} /> Share plan</button
 					>
-						<span
-							class={[
-								'block min-w-0 flex-auto truncate',
-								tabPlan.id === plan?.id &&
-									'[@media(max-width:640px)]:max-w-[9.5rem] [@media(max-width:640px)]:min-w-16'
-							]}>{tabPlan.label}</span
-						>
-						{#if sharedPlanIds.has(tabPlan.id)}
-							<Users size={12} class="ml-1.5" aria-label="Shared with friends" />
-						{/if}
+					<button
+						type="button"
+						class="action"
+						onclick={downloadIcs}
+						disabled={!hasSchedule}
+						title="Download an .ics file"
+					>
+						<GoogleCalendarIcon size={16} /> Add to Google Calendar
 					</button>
-					<div
-						class={[
-							'flex flex-none items-center gap-[0.05rem] self-center pe-1',
-							tabPlan.id !== plan?.id && '[@media(max-width:640px)]:hidden'
-						]}
+					<button
+						type="button"
+						class="action"
+						onclick={saveAsImage}
+						disabled={!hasSchedule || exportingImage}
 					>
-						<button
-							type="button"
-							class="planner-tab__action"
-							onclick={() => startRename(tabPlan)}
-							aria-label="Rename {tabPlan.label}"
-							title="Rename"
-						>
-							<Pencil size={12} aria-hidden="true" />
-						</button>
-						<button
-							type="button"
-							class="planner-tab__action"
-							onclick={() => plannerStore.duplicatePlan(tabPlan.id)}
-							aria-label="Duplicate {tabPlan.label}"
-							title="Duplicate"
-						>
-							<Copy size={12} aria-hidden="true" />
-						</button>
-						<button
-							type="button"
-							class="planner-tab__action planner-tab__action--danger"
-							onclick={() => deletePlan(tabPlan)}
-							aria-label="Delete {tabPlan.label}"
-							title="Delete plan"
-						>
-							<Trash2 size={12} aria-hidden="true" />
-						</button>
-					</div>
-				{/if}
-			</div>
-		{/each}
-		<div class="flex flex-none items-center gap-2 self-stretch pl-2 text-[0.8125rem]">
-			<button
-				type="button"
-				class="planner-tab__tool--new"
-				onclick={() => plannerStore.createPlan()}
-				aria-label="New plan"
-			>
-				<Plus size={16} aria-hidden="true" />
-			</button>
+						<ImageDown size={16} />{exportingImage ? 'Saving…' : 'Save image'}
+					</button>
+					{#if !populated || view === 'search' || phone.current}
+						{@render gradeSim()}
+					{/if}
+					{#if !embedded}<button type="button" class="action" onclick={close}
+							><LineIcon name="Back" size={16} />Back to map</button
+						>{/if}
+				</div>
+			</details>
+			{#if populated && view !== 'search' && !phone.current}{@render addClass()}{/if}
 		</div>
-	</div>
+	</header>
 
 	<div
-		class={[
-			'grid min-h-0 min-w-0 flex-auto [align-content:start] gap-3 overflow-y-auto overscroll-contain px-2.5 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] [-webkit-overflow-scrolling:touch] [@media(max-height:30rem)]:flex-none [@media(max-height:30rem)]:overflow-y-visible [@media(max-width:48rem)]:grid-cols-[minmax(0,1fr)] [@media(max-width:640px)]:flex-none [@media(max-width:640px)]:overflow-y-visible [@media(max-width:640px)]:pb-[calc(1rem+env(safe-area-inset-bottom,0px))] [@media(min-width:48.0625rem)_and_(max-width:64rem)]:grid-cols-[15rem_minmax(0,1fr)]',
-			!plan || plan.sections.length === 0
-				? 'grid-cols-[17rem_minmax(auto,80rem)]'
-				: 'grid-cols-[17rem_auto_18rem]'
-		]}
+		class="workspace"
+		data-view={populated ? view : 'search'}
+		class:searching={view === 'search'}
 	>
-		<PlannerCourseSearch {externalProgram} />
-
-		<svelte:boundary>
-			{#snippet pending()}
-				<PlannerGrid
-					sections={plan?.sections ?? []}
-					conflicts={plannerStore.conflicts}
-					alternatives={[]}
-					resolvedAlternativeCourses={[]}
-					onremove={plannerStore.removeOffering}
-					onopenroom={openRoom}
-					onswap={swapSection}
-				/>
-			{/snippet}
-			{@const classes = await courseClasses}
-			<PlannerGrid
-				sections={plan?.sections ?? []}
-				conflicts={plannerStore.conflicts}
-				alternatives={classes.rows}
-				resolvedAlternativeCourses={classes.resolvedCourses}
-				onremove={plannerStore.removeOffering}
-				onopenroom={openRoom}
-				onswap={swapSection}
-			/>
-		</svelte:boundary>
-
-		{#if plan && plan.sections.length > 0}
-			<section
-				class="min-w-0 [@media(min-width:48.0625rem)_and_(max-width:64rem)]:col-span-full"
-				aria-label="Plan details"
-			>
-				<h2
-					class="planner-side__heading mx-0 mt-3 mb-1.5 text-[0.875rem] font-bold first:mt-0 [@media(max-width:640px)]:text-[0.9375rem]"
-				>
-					Sections ({offerings.length})
-					{#if plannerStore.conflicts.length > 0}
-						<span
-							class="planner-conflict-badge me-1 ml-auto flex-none self-center rounded-full px-2.5 py-1 text-[0.8125rem] font-bold [@media(max-width:640px)]:py-1.5"
-							role="status"
-						>
-							{conflictPairs.length} conflict{conflictPairs.length === 1 ? '' : 's'}
-						</span>
-					{:else if plan && plan.sections.length > 0}
-						<span
-							class="planner-conflict-badge planner-conflict-badge--clear me-1 ml-auto flex-none self-center rounded-full px-2.5 py-1 text-[0.8125rem] font-bold [@media(max-width:640px)]:py-1.5"
-							role="status"
-						>
-							All clear
-						</span>
-					{/if}
-				</h2>
-				{#if conflictPairs.length > 0}
-					<ul
-						class="planner-conflicts mx-0 mt-0 mb-2 list-none rounded-lg px-2.5 py-2 text-[0.8125rem]/[1.4] [@media(max-width:640px)]:text-[0.875rem]"
-					>
-						{#each conflictPairs as pair (pair.label)}
-							<li>
-								<strong>{pair.label}</strong>,
-								{pair.days.join('/')}
-								{pair.range}
-							</li>
-						{/each}
-					</ul>
-				{/if}
-				<p class="planner-side__hint mx-0 mt-0 mb-2 text-[0.8125rem]/[1.45]" role="note">
-					Imported professors stay on this device. Notes you type below sync to your account when
-					you're signed in.
-				</p>
-				<ul class="m-0 flex list-none flex-col gap-1.5 p-0">
-					{#each courseGroups as group (group.courseCode)}
-						<li
-							class="planner-offering flex flex-col items-stretch justify-between gap-1.5 rounded-lg px-2.5 py-2 [@media(max-width:640px)]:p-3"
-						>
-							<div class="flex items-center justify-between gap-2">
-								<div class="flex min-w-0 flex-col">
-									<span
-										class="planner-offering__course text-[0.875rem] font-bold [@media(max-width:640px)]:text-[0.9375rem]"
-									>
-										{group.courseCode}
-									</span>
-									{#if group.title}
-										<span
-											class="planner-offering__title text-[0.8125rem] leading-[1.3] wrap-anywhere [@media(max-width:640px)]:text-[0.875rem]"
-											>{group.title}</span
-										>
-									{/if}
-								</div>
-								<button
-									type="button"
-									class="planner-offering__remove"
-									onclick={() =>
-										plannerStore.removeOffering(group.courseCode, group.sections[0]?.section ?? '')}
+		{#if !populated || view === 'search'}
+			<div class="search-area">
+				{#key termStore.activeTermId}
+					<PlannerCourseSearch
+						{externalProgram}
+						onfind={() => finder.showModal()}
+						onback={backToPlan}
+						onsearch={(active) => {
+							if (active) view = 'search';
+							else if (!populated) view = 'week';
+						}}
+					/>
+				{/key}
+			</div>
+		{/if}
+		{#if !populated}
+			<div class="empty">
+				<img class="light" src="/ui/no-classes-light.svg" alt="" />
+				<img class="dark" src="/ui/no-classes-dark.svg" alt="" />
+				<strong>No classes yet</strong>
+				<p>Choose a course and section to see your weekly schedule.</p>
+			</div>
+		{:else}
+			<div class="grid-area">
+				<svelte:boundary>
+					{#snippet pending()}{@render grid([], [])}{/snippet}
+					{@const classes = await courseClasses}
+					{@render grid(classes.rows, classes.resolvedCourses)}
+				</svelte:boundary>
+			</div>
+			{#if view !== 'search'}
+				<section class="side" aria-label="Plan details">
+					<div class="classes">
+						<div class="status">
+							<h2>Classes</h2>
+							{#if conflictPairs.length}
+								<span class="badge" role="status"
+									>{conflictPairs.length} conflict{conflictPairs.length === 1 ? '' : 's'}</span
 								>
-									Remove
-								</button>
-							</div>
-							<ul class="planner-offering__parts m-0 flex list-none flex-col gap-0.5 p-0">
-								{#each group.sections as s (s.type + s.section)}
-									<li
-										class="flex flex-col gap-1 py-1 pr-0 pl-2 text-[0.8125rem] [@media(max-width:640px)]:text-[0.875rem]"
-									>
-										<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0">
-											<span class="planner-offering__part-type min-w-[2.4rem] font-bold">
-												{formatSectionType(s.type)}
-											</span>
-											<span class="planner-offering__part-section">
-												{s.section}
-											</span>
-											<span class="planner-offering__part-time">
-												{(s.schedule ?? []).map(formatScheduleShort).join(', ')}{s.roomCode
-													? ` in ${s.roomCode}`
-													: isNoRoomNeededClassType(s.type)
-														? ' (no room needed)'
-														: ' (room TBA)'}
-											</span>
-										</div>
-										<AmisInstructor
-											term={plan?.termId ?? null}
-											course={s.courseCode}
-											section={s.section}
-											type={s.type}
-											initials={s.instructorInitials}
-										/>
-										<input
-											type="text"
-											class="planner-offering__part-note m-0 box-border w-full px-0 py-1 text-[0.8125rem] placeholder:italic focus:outline-none [@media(max-width:640px)]:min-h-9 [@media(max-width:640px)]:text-[0.9375rem]"
-											placeholder="Professor (e.g. Dr. Santos)"
-											aria-label="Professor for {group.courseCode} {s.type} {s.section}"
-											value={s.note ?? ''}
-											oninput={(e) =>
-												plannerStore.updateSectionNote(
-													s.courseCode,
-													s.section,
-													s.type ?? 'Class',
-													e.currentTarget.value
-												)}
-										/>
-									</li>
+							{:else}
+								<span class="badge clear" role="status"
+									><LineIcon name="Check" size={14} />No conflicts</span
+								>
+							{/if}
+						</div>
+						{#if conflictPairs.length}
+							<ul class="planner-conflicts">
+								{#each conflictPairs as pair (pair.label)}
+									<li><strong>{pair.label}</strong>, {pair.days.join('/')} {pair.range}</li>
 								{/each}
 							</ul>
-						</li>
-					{/each}
-				</ul>
-
-				{#if courseGroups.length > 1}
-					<svelte:boundary>
-						{#snippet pending()}{/snippet}
-						{@const classes = await courseClasses}
-						<PlannerFindSchedule
-							rows={classes.rows}
-							courseCodes={courseGroups.map((g) => g.courseCode)}
-							onpick={useSchedule}
-						/>
-					</svelte:boundary>
-				{/if}
-
-				{#if unscheduled.length > 0}
-					<h2
-						class="planner-side__heading mx-0 mt-3 mb-1.5 text-[0.875rem] font-bold first:mt-0 [@media(max-width:640px)]:text-[0.9375rem]"
-					>
-						Unscheduled (TBA)
-					</h2>
-					<ul
-						class="planner-plain-list m-0 flex list-none flex-col gap-1 p-0 text-[0.875rem] [@media(max-width:640px)]:gap-1.5 [@media(max-width:640px)]:text-[0.9375rem]"
-					>
-						{#each unscheduled as s (s.courseCode + s.section + s.type)}
-							<li>{s.courseCode} {s.type} {s.section}</li>
+						{/if}
+						{#each courseGroups as group (group.courseCode)}
+							<details class="offering">
+								<summary>
+									<span class="planner-offering__course"
+										>{group.courseCode}
+										{formatSectionType(group.sections[0].type)}
+										{group.sections[0].section}</span
+									>
+									{#each group.sections as part (part.type + part.section)}
+										<span class="meeting"
+											>{part.schedule?.length
+												? part.schedule.map(formatScheduleShort).join(', ')
+												: 'TBA'}{part.roomCode ? ' · ' + part.roomCode : ''}</span
+										>
+									{/each}
+									<span class="chevron"><LineIcon name="ChevronRight" size={16} /></span>
+								</summary>
+								{#if group.title}<strong>{group.title}</strong>{/if}
+								<ul class="planner-offering__parts">
+									{#each group.sections as s (s.type + s.section)}
+										<li
+											class="flex flex-col gap-1 py-1 pr-0 pl-2 text-[0.8125rem] [@media(max-width:640px)]:text-[0.875rem]"
+										>
+											<div class="flex flex-wrap items-baseline gap-x-2 gap-y-0">
+												<span class="planner-offering__part-type min-w-[2.4rem] font-bold">
+													{formatSectionType(s.type)}
+												</span>
+												<span class="planner-offering__part-section">
+													{s.section}
+												</span>
+												<span class="planner-offering__part-time">
+													{(s.schedule ?? []).map(formatScheduleShort).join(', ')}{s.roomCode
+														? ` in ${s.roomCode}`
+														: isNoRoomNeededClassType(s.type)
+															? ' (no room needed)'
+															: ' (room TBA)'}
+												</span>
+											</div>
+											<AmisInstructor
+												term={plan?.termId ?? null}
+												course={s.courseCode}
+												section={s.section}
+												type={s.type}
+												initials={s.instructorInitials}
+											/>
+											<input
+												type="text"
+												class="planner-offering__part-note m-0 box-border w-full px-0 py-1 text-[0.8125rem] placeholder:italic focus:outline-none [@media(max-width:640px)]:min-h-9 [@media(max-width:640px)]:text-[0.9375rem]"
+												placeholder="Professor (e.g. Dr. Santos)"
+												aria-label="Professor for {group.courseCode} {s.type} {s.section}"
+												value={s.note ?? ''}
+												oninput={(e) =>
+													plannerStore.updateSectionNote(
+														s.courseCode,
+														s.section,
+														s.type ?? 'Class',
+														e.currentTarget.value
+													)}
+											/>
+										</li>
+									{/each}
+								</ul>
+								<button
+									type="button"
+									class="action remove"
+									onclick={() =>
+										plannerStore.removeOffering(group.courseCode, group.sections[0].section)}
+									>Remove</button
+								>
+							</details>
 						{/each}
-					</ul>
-				{/if}
+						{#if unscheduled.length > 0}
+							<h2
+								class="planner-side__heading mx-0 mt-3 mb-1.5 text-[0.875rem] font-bold first:mt-0 [@media(max-width:640px)]:text-[0.9375rem]"
+							>
+								Unscheduled (TBA)
+							</h2>
+							<ul
+								class="planner-plain-list m-0 flex list-none flex-col gap-1 p-0 text-[0.875rem] [@media(max-width:640px)]:gap-1.5 [@media(max-width:640px)]:text-[0.9375rem]"
+							>
+								{#each unscheduled as s (s.courseCode + s.section + s.type)}
+									<li>{s.courseCode} {s.type} {s.section}</li>
+								{/each}
+							</ul>
+						{/if}
 
-				{#if noRoomNeeded.length > 0}
-					<h2
-						class="planner-side__heading mx-0 mt-3 mb-1.5 text-[0.875rem] font-bold first:mt-0 [@media(max-width:640px)]:text-[0.9375rem]"
-					>
-						No room needed
-					</h2>
-					<ul
-						class="planner-plain-list m-0 flex list-none flex-col gap-1 p-0 text-[0.875rem] [@media(max-width:640px)]:gap-1.5 [@media(max-width:640px)]:text-[0.9375rem]"
-					>
-						{#each noRoomNeeded as s (s.courseCode + s.section + s.type)}
-							<li>{s.courseCode} {s.type} {s.section}</li>
-						{/each}
-					</ul>
-				{/if}
+						{#if noRoomNeeded.length > 0}
+							<h2
+								class="planner-side__heading mx-0 mt-3 mb-1.5 text-[0.875rem] font-bold first:mt-0 [@media(max-width:640px)]:text-[0.9375rem]"
+							>
+								No room needed
+							</h2>
+							<ul
+								class="planner-plain-list m-0 flex list-none flex-col gap-1 p-0 text-[0.875rem] [@media(max-width:640px)]:gap-1.5 [@media(max-width:640px)]:text-[0.9375rem]"
+							>
+								{#each noRoomNeeded as s (s.courseCode + s.section + s.type)}
+									<li>{s.courseCode} {s.type} {s.section}</li>
+								{/each}
+							</ul>
+						{/if}
 
-				{#if staleSections.length > 0}
-					<h2
-						class="planner-side__heading mx-0 mt-3 mb-1.5 text-[0.875rem] font-bold first:mt-0 [@media(max-width:640px)]:text-[0.9375rem]"
-					>
-						Not offered this term
-					</h2>
-					<ul
-						class="planner-plain-list planner-plain-list--stale m-0 flex list-none flex-col gap-1 p-0 text-[0.875rem] [@media(max-width:640px)]:gap-1.5 [@media(max-width:640px)]:text-[0.9375rem]"
-					>
-						{#each staleSections as s (s.courseCode + s.section + s.type)}
-							<li>{s.courseCode} {s.type} {s.section}</li>
-						{/each}
-					</ul>
-				{/if}
+						{#if staleSections.length > 0}
+							<h2
+								class="planner-side__heading mx-0 mt-3 mb-1.5 text-[0.875rem] font-bold first:mt-0 [@media(max-width:640px)]:text-[0.9375rem]"
+							>
+								Not offered this term
+							</h2>
+							<ul
+								class="planner-plain-list planner-plain-list--stale m-0 flex list-none flex-col gap-1 p-0 text-[0.875rem] [@media(max-width:640px)]:gap-1.5 [@media(max-width:640px)]:text-[0.9375rem]"
+							>
+								{#each staleSections as s (s.courseCode + s.section + s.type)}
+									<li>{s.courseCode} {s.type} {s.section}</li>
+								{/each}
+							</ul>
+						{/if}
 
-				<svelte:boundary>
-					{@const exams = planFinals(await finals)}
-					{#if exams.length > 0}
-						<h2
-							class="planner-side__heading mx-0 mt-3 mb-1.5 text-[0.875rem] font-bold first:mt-0 [@media(max-width:640px)]:text-[0.9375rem]"
+						<svelte:boundary>
+							{@const exams = planFinals(await finals)}
+							{#if exams.length > 0}
+								<h2
+									class="planner-side__heading mx-0 mt-3 mb-1.5 text-[0.875rem] font-bold first:mt-0 [@media(max-width:640px)]:text-[0.9375rem]"
+								>
+									Final exams
+								</h2>
+								<FinalExamsList {exams} showRoom={true} />
+								<p
+									class="planner-finals-note mx-0 mt-1.5 mb-0 text-[0.75rem] [@media(max-width:640px)]:text-[0.875rem]"
+								>
+									{FINALS_SCOPE_NOTE}
+								</p>
+							{/if}
+						</svelte:boundary>
+						{@render legend()}
+					</div>
+					<button type="button" class="action search-link" onclick={openSearch}
+						><LineIcon name="Search" size={16} /> Search courses</button
+					>
+					{#if !phone.current && !tablet.current}{@render findSchedule()}{@render gradeSim()}{/if}
+					<p class="hint">
+						Select a class for its room. Drag it to a dashed block to switch sections.
+					</p>
+				</section>
+				<div class="week-info">
+					{@render legend()}
+					{#if conflictPairs.length}
+						<button class="badge" type="button" onclick={() => (view = 'list')}
+							>View {conflictPairs.length} conflict{conflictPairs.length === 1 ? '' : 's'}</button
 						>
-							Final exams
-						</h2>
-						<FinalExamsList {exams} showRoom={true} />
-						<p
-							class="planner-finals-note mx-0 mt-1.5 mb-0 text-[0.75rem] [@media(max-width:640px)]:text-[0.875rem]"
+					{:else if unscheduled.length || staleSections.length || noRoomNeeded.length}
+						<button class="badge" type="button" onclick={() => (view = 'list')}
+							>Review classes</button
 						>
-							{FINALS_SCOPE_NOTE}
-						</p>
 					{/if}
-				</svelte:boundary>
-			</section>
+				</div>
+			{/if}
 		{/if}
 	</div>
+	<details class="notice">
+		<summary>
+			<LineIcon name="Info" size={16} />
+			{changesUntil
+				? 'Course changes until ' + changesUntil.replace(/^([A-Za-z]{3})[a-z]+ /, '$1 ')
+				: 'Course changes and saving'}
+			<LineIcon name="ChevronDown" size={14} />
+		</summary>
+		<div class="notice-copy">
+			<p>{COURSE_CHANGE_DISCLAIMER}{changesUntil ? ' (' + changesUntil + ')' : ''}</p>
+			<p>
+				Plans save automatically on this device. Use <strong>Share plan</strong> to copy a link or
+				<strong>Friends</strong> to compare schedules with a group.
+			</p>
+			<p>
+				<strong>Why a class may be missing from your day's stops.</strong>
+				{ROOM_SCHEDULE_SCOPE_NOTE}
+			</p>
+			<div data-amis-connect data-term={plan?.termId ?? termStore.activeTermId}>
+				<a class="underline" href="https://gradesim.uplb.tools" target="_blank" rel="noopener"
+					>Install GradeSim to see professors from your AMIS session.</a
+				>
+				Imported names stay on this device.
+			</div>
+		</div>
+	</details>
+	{#if populated && view !== 'search'}
+		<div class="footer-actions">
+			{#if phone.current || tablet.current}{@render findSchedule()}{/if}
+			{#if phone.current}{@render addClass()}{:else if tablet.current}{@render gradeSim()}{/if}
+		</div>
+	{/if}
+	<dialog bind:this={finder} aria-label="Find me a schedule">
+		<button
+			class="action square close"
+			type="button"
+			aria-label="Close schedule finder"
+			onclick={() => finder.close()}><LineIcon name="Close" size={16} /></button
+		>
+		{#if courseGroups.length > 1}
+			<svelte:boundary>
+				{#snippet pending()}<p role="status">Loading classes…</p>{/snippet}
+				{@const classes = await courseClasses}
+				<PlannerFindSchedule
+					rows={classes.rows}
+					courseCodes={courseGroups.map((g) => g.courseCode)}
+					onpick={useSchedule}
+				/>
+			</svelte:boundary>
+		{:else}
+			<h2>Find me a schedule</h2>
+			<p>
+				Add at least two courses to compare section combinations and find a schedule without
+				overlaps.
+			</p>
+			<button
+				class="action primary"
+				type="button"
+				onclick={() => {
+					finder.close();
+					openSearch();
+				}}>Add a class</button
+			>
+		{/if}
+	</dialog>
 </div>
 
 <style>
 	.planner-screen {
-		/* Shrinkable (flex 1 1) + min-width 0: the .ui-layer parent is a row flex
-       pinned to the viewport, so a shrink-0 child inherits its widest row's
-       min-content width and pushes the page sideways on phones. Inner rows
-       (tabs, week grid) own their horizontal scrolling; the root never does. */
-		background-color: var(
-			--map-chrome-surface,
-			var(--theme-surface-translucent, rgba(255, 255, 255, 0.98))
-		);
+		--lec: #dbeafe;
+		--lec-line: #1e40af;
+		--lab: #dcfce7;
+		--lab-line: #166534;
+		--rec: #ffedd5;
+		--rec-line: #9a3412;
+		--panel: var(--theme-surface);
+		--muted: var(--theme-text-2);
+		--accent: var(--theme-accent-text);
+		--shadow: var(--shadow-card, var(--shadow-md));
+		pointer-events: auto;
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		align-self: stretch;
+		min-width: 0;
+		min-height: 0;
+		overflow: auto;
+		background: var(--color-page);
+		padding: 18px clamp(24px, 3.33vw, 64px) 12px;
+		color: var(--theme-text);
+		font-size: 14px;
+		line-height: 1.4;
+		overscroll-behavior: contain;
 	}
-
-	.planner-header {
-		border-bottom: 1px solid var(--map-chrome-border, var(--theme-border-strong, hsl(0, 0%, 58%)));
+	:global([data-theme='dark']) .planner-screen {
+		--lec: #1e3a8a;
+		--lec-line: #bfdbfe;
+		--lab: #14532d;
+		--lab-line: #bbf7d0;
+		--rec: #7c2d12;
+		--rec-line: #fed7aa;
 	}
-
-	/* The chip ships flex: 0 0 auto; let it shrink here (its label already
-     ellipsizes) so the header row fits 320-375px without clipping actions. */
-	.planner-header :global(.term-filter-chip) {
-		flex-shrink: 1;
+	.planner-screen.embedded {
+		height: 100%;
+		width: 100%;
 	}
-
-	.planner-back {
-		all: unset;
-		box-sizing: border-box;
-		display: inline-flex;
-		flex: 0 0 auto;
-		align-items: center;
-		gap: 0.125rem;
-		min-height: 2rem;
-		padding: 0.25rem 0.375rem 0.25rem 0.125rem;
-		border-radius: 0.5rem;
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-		cursor: pointer;
-		font: inherit;
-		font-size: 0.9375rem;
-		font-weight: 600;
-		touch-action: manipulation;
-	}
-
-	.planner-back:hover,
-	.planner-back:focus-visible {
-		background-color: var(--theme-accent-soft, hsl(5, 53%, 96%));
-	}
-
-	.planner-back:focus-visible {
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
-		outline-offset: 1px;
-	}
-
-	.planner-title {
-		color: var(--theme-text, hsl(0, 0%, 15%));
-	}
-
-	.planner-action {
-		all: unset;
-		box-sizing: border-box;
+	button,
+	.action,
+	summary {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		gap: 0.375rem;
-		flex: 0 0 auto;
-		padding: 0.375rem 0.625rem;
-		border: 1px solid var(--theme-accent-border, hsl(5, 53%, 62%));
-		border-radius: 999px;
-		background: var(--theme-accent-soft, hsl(5, 53%, 97%));
-		color: var(--theme-accent-text, hsl(5, 53%, 30%));
-		font-size: 0.8125rem;
-		font-weight: 600;
+		gap: 6px;
 		cursor: pointer;
+		font-size: 14px;
+		font-weight: 600;
+		min-width: 0;
+		color: inherit;
+		text-decoration: none;
+		list-style: none;
 	}
-
-	.planner-action:hover:not(:disabled),
-	.planner-action:focus-visible:not(:disabled) {
-		background: var(--theme-accent-soft, hsl(5, 53%, 92%));
-	}
-
-	.planner-action:disabled {
-		opacity: 0.55;
-		cursor: not-allowed;
-		border-color: var(--theme-border, hsl(0, 0%, 85%));
-		background: var(--theme-surface, white);
-		color: var(--theme-text-muted, hsl(0, 0%, 50%));
-	}
-
-	.planner-action:disabled :global(svg) {
-		filter: grayscale(1);
-	}
-
-	.planner-notice {
-		background: var(--theme-amber-soft, hsl(38, 92%, 95%));
-		border-bottom: 1px solid var(--theme-amber-border, hsl(38, 70%, 85%));
-	}
-
-	.planner-disclaimer {
-		color: var(--theme-amber-text, hsl(32, 60%, 30%));
-	}
-
-	.planner-disclaimer::-webkit-details-marker {
+	summary::-webkit-details-marker {
 		display: none;
 	}
-
-	.planner-disclaimer::after {
-		border-right: 1.5px solid currentColor;
-		border-bottom: 1.5px solid currentColor;
+	button:disabled {
+		opacity: 0.55;
+		cursor: not-allowed;
 	}
-
-	.planner-save-note {
-		color: var(--theme-text, hsl(32, 30%, 30%));
-	}
-
-	.planner-save-note strong {
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-	}
-
-	.planner-tabs {
-		border-bottom: 1px solid var(--theme-border, hsl(0, 0%, 86%));
-		background: var(--theme-surface-2, hsl(0, 0%, 94%));
-	}
-
-	/* Prefer a fixed tab width; flex-shrink compresses when the row is tight. */
-	.planner-tab-item {
-		border: 1px solid transparent;
-		border-bottom: none;
-		background: transparent;
-		color: var(--theme-text-2, hsl(0, 0%, 35%));
-	}
-
-	.planner-tab-item:hover {
-		background: var(--theme-surface, hsl(0, 0%, 98%));
-		color: var(--theme-accent-text, hsl(5, 53%, 28%));
-	}
-
-	.planner-tab-item--active {
-		border-color: var(--theme-border, hsl(0, 0%, 86%));
-		background: var(
-			--map-chrome-surface,
-			var(--theme-surface-translucent, rgba(255, 255, 255, 0.98))
-		);
-		color: var(--theme-accent-text, hsl(5, 53%, 28%));
-	}
-
-	.planner-tab-item--active:hover {
-		background: var(
-			--map-chrome-surface,
-			var(--theme-surface-translucent, rgba(255, 255, 255, 0.98))
-		);
-		color: var(--theme-accent-text, hsl(5, 53%, 28%));
-	}
-
-	.planner-tab {
-		all: unset;
-		box-sizing: border-box;
-		display: flex;
-		flex: 1 1 auto;
-		align-items: center;
-		min-width: 0;
-		padding: 0.5rem 0.25rem 0.5rem 0.75rem;
-		text-align: left;
-		font-size: 0.8125rem;
-		font-weight: 600;
-		color: inherit;
-		cursor: pointer;
-	}
-
-	.planner-tab:focus-visible {
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
+	:is(button, a, summary, input):focus-visible {
+		outline: 2px solid var(--theme-focus);
 		outline-offset: -2px;
 	}
-
-	.planner-tab__action {
-		all: unset;
-		box-sizing: border-box;
+	button:hover:not(:disabled),
+	.action:hover,
+	summary:hover {
+		color: var(--accent);
+	}
+	.action {
+		background: var(--panel);
+		border-radius: 12px;
+		height: 38px;
+		padding: 0 14px;
+	}
+	.action.square {
+		width: 38px;
+		padding: 0;
+	}
+	.action.primary {
+		background: var(--theme-accent-fill);
+		color: white;
+	}
+	.action.primary:hover {
+		filter: brightness(1.1);
+	}
+	.planner-header {
+		position: relative;
+		display: flex;
+		gap: 32px;
+		align-items: center;
+		flex: none;
+		margin-bottom: 20px;
+		min-width: 0;
+	}
+	.plan-choice,
+	.tools {
 		display: flex;
 		align-items: center;
-		justify-content: center;
-		width: 1.25rem;
-		height: 1.25rem;
-		border-radius: 999px;
-		color: inherit;
-		cursor: pointer;
+		gap: 8px;
+		min-width: 0;
 	}
-
-	.planner-tab__action:hover,
-	.planner-tab__action:focus-visible {
-		background: var(--theme-accent-soft, hsl(5, 30%, 90%));
-		color: var(--theme-accent-text, hsl(5, 53%, 28%));
+	.plan-choice {
+		max-width: 28%;
 	}
-
-	.planner-tab__action--danger:hover,
-	.planner-tab__action--danger:focus-visible {
-		background: var(--theme-accent-soft, hsl(0, 60%, 92%));
-		color: var(--theme-accent-text, hsl(0, 60%, 32%));
+	.tools {
+		margin-left: auto;
+		flex: none;
 	}
-
-	.planner-tab__action:focus-visible {
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
-		outline-offset: 1px;
+	.tools .primary {
+		width: 136px;
 	}
-
-	.planner-tab--rename {
-		flex: 1 1 auto;
+	.plans {
+		min-width: 0;
+	}
+	.plans summary {
+		display: flex;
+		justify-content: start;
+		min-height: 38px;
+		font-size: 20px;
+		font-weight: 600;
+	}
+	.menu .popover {
+		position: absolute;
+		z-index: 20;
+		top: 44px;
+		overflow: auto;
+		max-height: min(70dvh, 440px);
+		padding: 8px;
+		background: var(--panel);
+		box-shadow: var(--shadow-lg);
+		border-radius: 16px;
+	}
+	.plans .popover {
+		left: 0;
+		width: min(100%, 360px);
+	}
+	.more .popover {
+		right: 0;
+		width: min(100%, 260px);
+	}
+	.popover .action {
+		width: 100%;
+		justify-content: flex-start;
+	}
+	.popover .action:hover,
+	.plan-row.active {
+		color: var(--accent);
+		background: var(--theme-accent-soft);
+	}
+	.plan-row {
+		display: flex;
+		gap: 2px;
+		align-items: center;
+		padding: 4px;
+		border-radius: 12px;
+	}
+	.plan-row button {
+		height: 32px;
+		width: 32px;
+		flex: none;
+	}
+	.plan-row input {
+		border-radius: 8px;
 		min-width: 0;
 		width: 100%;
-		margin: 0;
-		padding: 0.5rem 0.75rem;
-		border: none;
-		border-radius: 0.5rem 0.5rem 0 0;
-		background: var(--theme-surface, white);
-		color: var(--theme-text, hsl(0, 0%, 15%));
+		height: 38px;
+		color: var(--theme-text);
+		background: var(--panel);
+		font-size: 16px;
+		padding: 0 8px;
+	}
+	.plan-row .plan-name {
+		flex: 1;
+		padding: 0 6px;
+		justify-content: start;
+	}
+	.term {
+		min-width: 0;
+	}
+	.term :global(.term-filter-chip__button.map-chrome-chip) {
+		height: 36px;
+		min-height: 36px;
+		max-width: 100%;
+		border-radius: 12px;
+		gap: 8px;
+		border: 0;
+		background: var(--panel);
+		color: var(--theme-text);
+		box-shadow: none;
 		font: inherit;
-		font-size: 0.8125rem;
 		font-weight: 600;
-		text-align: left;
-		box-shadow: inset 0 0 0 1px hsl(5, 53%, 50%);
+		padding: 0 10px;
 	}
-
-	.planner-tab-item:has(.planner-tab--rename) {
-		border-color: var(--theme-accent-text, hsl(5, 53%, 50%));
-		background: var(--theme-surface, white);
+	.term :global(.term-filter-chip__button > svg:first-child) {
+		display: none;
 	}
-
-	.planner-tab__tool--new {
-		all: unset;
-		box-sizing: border-box;
+	.term :global(.term-filter-chip__button > span) {
+		max-width: none;
+	}
+	.views {
 		display: flex;
+		align-items: stretch;
+		flex: none;
+		height: 36px;
+		padding: 3px;
+		background: var(--theme-surface-3);
+		border-radius: 12px;
+	}
+	.views button {
+		padding: 0 14px;
+		color: var(--muted);
+		border-radius: 9px;
+	}
+	.views button[aria-pressed='true'] {
+		background: var(--panel);
+		color: var(--theme-text);
+	}
+	.workspace {
+		min-height: 240px;
+		min-width: 0;
+		flex: 1;
+		display: grid;
+		gap: 32px;
+		grid-template-columns: minmax(0, 1fr) clamp(300px, 23.5vw, 380px);
+		grid-template-rows: minmax(0, 1fr);
+	}
+	.grid-area,
+	.search-area,
+	.side {
+		min-height: 0;
+		min-width: 0;
+	}
+	.workspace[data-view='search'] {
+		grid-template-columns: minmax(360px, 34%) minmax(0, 1fr);
+		gap: 28px;
+	}
+	.search-area,
+	.side {
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		margin: -10px;
+		padding: 10px;
+	}
+	.empty {
+		display: flex;
+		flex-direction: column;
 		align-items: center;
 		justify-content: center;
-		padding: 0.25rem;
-		border: 1px solid transparent;
-		border-radius: 1rem;
-		cursor: pointer;
-		font: inherit;
-		color: inherit;
+		gap: 8px;
+		text-align: center;
+		background: var(--panel);
+		box-shadow: var(--shadow);
+		border-radius: 16px;
 	}
-
-	.planner-tab__tool--new:hover,
-	.planner-tab__tool--new:focus-visible {
-		border-color: var(--theme-accent-border, hsl(5, 53%, 55%));
-		background: var(--theme-accent-soft, hsl(5, 53%, 97%));
+	.empty img {
+		width: 170px;
+		height: 128px;
+		margin-bottom: 8px;
 	}
-
-	.planner-tab__tool--new:focus-visible {
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
-		outline-offset: 1px;
+	.empty .dark,
+	:global([data-theme='dark']) .empty .light {
+		display: none;
 	}
-
-	.planner-conflict-badge {
-		background: var(--theme-accent-soft, hsl(0, 85%, 95%));
-		color: var(--theme-accent-text, hsl(0, 85%, 35%));
+	:global([data-theme='dark']) .empty .dark {
+		display: block;
 	}
-
-	.planner-conflict-badge--clear {
-		background: var(--theme-green-soft, hsl(140, 60%, 94%));
-		color: var(--theme-green-text, hsl(140, 60%, 25%));
-	}
-
-	.planner-side__heading {
-		color: var(--theme-text, hsl(0, 0%, 25%));
-	}
-
-	.planner-conflicts {
-		background: var(--theme-accent-soft, hsl(0, 85%, 97%));
-		color: var(--theme-accent-text, hsl(0, 70%, 32%));
-	}
-
-	.planner-side__hint {
-		color: var(--theme-text-2, hsl(0, 0%, 38%));
-	}
-
-	.planner-offering {
-		border: 1px solid var(--theme-border, hsl(0, 0%, 90%));
-		background: var(--theme-surface, white);
-	}
-
-	/* Rail visually links a course's lecture + its lab/recit as one unit. */
-	.planner-offering__parts {
-		border-left: 2px solid var(--theme-accent-border, hsl(5, 40%, 82%));
-	}
-
-	.planner-offering__part-time {
-		color: var(--theme-text-2, hsl(0, 0%, 40%));
-	}
-
-	.planner-offering__part-note {
-		background: transparent;
-		border: none;
-		border-bottom: 1px dashed var(--theme-border, hsl(0, 0%, 75%));
-		color: var(--theme-text, hsl(0, 0%, 25%));
-		font-family: inherit;
-	}
-
-	.planner-offering__part-note::placeholder {
-		color: var(--theme-text-muted, hsl(0, 0%, 65%));
-	}
-
-	.planner-offering__part-note:focus {
-		border-bottom: 1px solid var(--theme-accent-text, hsl(5, 53%, 42%));
-		color: var(--theme-text, hsl(0, 0%, 15%));
-	}
-
-	.planner-offering__part-type {
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-	}
-
-	.planner-offering__part-section {
-		color: var(--theme-text, hsl(0, 0%, 30%));
-	}
-
-	.planner-offering__course {
-		color: var(--theme-text, hsl(0, 0%, 15%));
-	}
-
-	/* Show the full course title (its description) - wrap instead of truncate. */
-	.planner-offering__title {
-		color: var(--theme-text-2, hsl(0, 0%, 40%));
-	}
-
-	.planner-offering__remove {
-		all: unset;
-		box-sizing: border-box;
-		flex-shrink: 0;
-		padding: 0.25rem 0.5rem;
-		border-radius: 999px;
-		font-size: 0.75rem;
+	.empty strong {
+		font-size: 16px;
 		font-weight: 600;
-		color: var(--theme-accent-text, hsl(0, 60%, 40%));
-		cursor: pointer;
 	}
-
-	.planner-offering__remove:hover,
-	.planner-offering__remove:focus-visible {
-		background: var(--theme-accent-soft, hsl(0, 60%, 96%));
+	.empty p {
+		max-width: 312px;
+		color: var(--muted);
 	}
-
+	.side {
+		display: flex;
+		gap: 10px;
+		flex-direction: column;
+	}
+	.side > * {
+		flex: none;
+	}
+	.classes {
+		background: var(--panel);
+		box-shadow: var(--shadow);
+		border-radius: 24px;
+		padding: 20px;
+	}
+	.status,
+	.legend,
+	.legend span,
+	.badge {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+	.status {
+		justify-content: space-between;
+		margin-bottom: 14px;
+	}
+	h2 {
+		font-weight: 600;
+		font-size: 20px;
+	}
+	.badge {
+		font-size: 12px;
+		line-height: 20px;
+		border-radius: 99px;
+		padding: 3px 8px;
+		color: var(--color-bad);
+		background: var(--theme-accent-soft);
+	}
+	.badge.clear {
+		color: var(--theme-green-text, var(--color-ok));
+		background: var(--theme-green-soft, #effdf4);
+	}
+	.planner-conflicts {
+		color: var(--color-bad);
+		margin-bottom: 12px;
+	}
+	.offering summary {
+		display: flex;
+		position: relative;
+		align-items: start;
+		flex-direction: column;
+		gap: 3px;
+		padding: 11px 24px 11px 8px;
+		border-radius: 12px;
+	}
+	.offering summary:hover {
+		background: var(--theme-surface-2);
+	}
+	.planner-offering__course {
+		font-size: 16px;
+	}
+	.meeting,
+	.hint {
+		color: var(--muted);
+		font-weight: 400;
+	}
+	.chevron {
+		position: absolute;
+		right: 4px;
+		top: calc(50% - 8px);
+		display: flex;
+	}
+	.offering[open] .chevron {
+		transform: rotate(90deg);
+	}
+	.offering[open] {
+		padding-bottom: 10px;
+	}
+	.offering > strong {
+		display: block;
+		margin: 4px 8px;
+	}
+	.planner-offering__parts {
+		border-left: 2px solid var(--theme-border);
+		margin: 8px;
+	}
+	.planner-offering__part-note {
+		border-bottom: 1px dashed var(--theme-border-strong);
+	}
+	.remove {
+		color: var(--color-bad);
+		background: var(--theme-accent-soft);
+	}
+	.planner-side__heading {
+		font-size: 16px;
+	}
+	.planner-finals-note,
 	.planner-plain-list {
-		color: var(--theme-text-2, hsl(0, 0%, 35%));
+		color: var(--muted);
 	}
-
-	.planner-plain-list--stale {
-		color: var(--theme-accent-text, hsl(0, 60%, 40%));
+	.classes .legend {
+		border-top: 1px solid var(--theme-border);
+		padding-top: 16px;
+		margin-top: 16px;
 	}
-
-	.planner-finals-note {
-		color: var(--theme-text-muted, hsl(0, 0%, 50%));
+	.legend {
+		gap: 16px;
+		font-size: 14px;
+		color: var(--muted);
+		line-height: 20px;
 	}
-
-	/* --- Mobile (phones): designed as its own screen, not the desktop clipped.
-     One compact header row (icon-only actions), slim tabs, no hint prose -
-     the schedule gets the viewport. --- */
-	@media (max-width: 640px) {
-		.planner-back {
-			min-height: 2.5rem;
-			padding: 0.25rem;
+	.legend i {
+		width: 14px;
+		height: 14px;
+		border: 1px solid var(--theme-border-strong);
+		border-radius: 4px;
+	}
+	.search-link {
+		height: 40px;
+		justify-content: start;
+		gap: 10px;
+		font-weight: 400;
+		font-size: 16px;
+		color: var(--muted);
+		border: 1px solid var(--theme-border-strong);
+		margin: 16px 0 6px;
+	}
+	.hint {
+		padding: 16px 4px;
+	}
+	.notice {
+		position: relative;
+		flex: none;
+		align-self: center;
+		margin: 8px calc(clamp(300px, 23.5vw, 380px) + 32px) 0 0;
+	}
+	.notice summary {
+		display: flex;
+		color: var(--muted);
+		font-size: 12px;
+		font-weight: 500;
+		min-height: 32px;
+		gap: 6px;
+	}
+	.notice-copy {
+		position: absolute;
+		bottom: 36px;
+		left: 50%;
+		transform: translateX(-50%);
+		width: min(460px, 100vw - 32px);
+		max-height: 50dvh;
+		overflow: auto;
+		background: var(--panel);
+		border-radius: 16px;
+		box-shadow: var(--shadow-lg);
+		padding: 16px;
+		z-index: 10;
+	}
+	.notice-copy p {
+		margin-bottom: 12px;
+	}
+	.footer-actions,
+	.week-info,
+	.short {
+		display: none;
+	}
+	dialog {
+		margin: auto;
+		color: var(--theme-text);
+		background: var(--panel);
+		border: 0;
+		border-radius: 24px;
+		width: min(520px, 100vw - 16px);
+		max-height: 85dvh;
+		padding: 20px;
+		box-shadow: var(--shadow-lg);
+	}
+	dialog::backdrop {
+		background: rgb(0 0 0 / 0.38);
+	}
+	dialog p {
+		margin: 20px 0;
+	}
+	dialog .close {
+		float: right;
+		width: 32px;
+		height: 32px;
+		border-radius: 50%;
+		background: var(--theme-surface-2);
+	}
+	dialog :global(.find) {
+		font-size: 14px;
+	}
+	dialog :global(.find__summary) {
+		font-size: 18px;
+	}
+	@media (min-width: 1024px) {
+		.workspace[data-view='list'] {
+			display: block;
+			max-width: 840px;
+			width: 100%;
+			align-self: center;
 		}
-
-		.planner-header :global(.term-filter-chip) {
-			flex: 1 1 0;
-			min-width: 0;
-			max-width: max-content;
-			margin-left: auto;
+		.workspace[data-view='list'] .grid-area {
+			display: none;
 		}
-
-		.planner-action {
-			flex: 1 1 0;
-			min-width: 0;
-			min-height: 2.25rem;
-			padding: 0.25rem 0.5rem;
-			font-size: 0.875rem;
+		.workspace[data-view='list'] .side {
+			height: 100%;
 		}
-
-		.planner-tab__action,
-		.planner-tab__tool--new {
-			width: 2.5rem;
-			height: 2.75rem;
+		.workspace[data-view='list'] + .notice {
+			margin-right: 0;
 		}
-
-		.planner-back {
-			min-width: 2.75rem;
-			min-height: 2.75rem;
-			justify-content: center;
+		.workspace[data-view='search'] + .notice {
+			margin-right: 0;
 		}
-
-		.planner-offering__remove {
-			display: inline-flex;
+	}
+	@media (max-width: 1023px) {
+		.planner-screen {
+			padding: 18px 24px 16px;
+		}
+		.planner-header {
+			gap: 10px;
+		}
+		.plan-choice {
+			max-width: 20%;
+		}
+		.planner-header .term {
+			margin-inline: auto;
+		}
+		.friends {
+			width: 38px;
+			padding: 0;
+		}
+		.friends span {
+			display: none;
+		}
+		.workspace {
+			display: flex;
+			flex-direction: column;
+			gap: 12px;
+		}
+		.workspace[data-view='search'] {
+			display: grid;
+			grid-template-columns: minmax(280px, 42%) minmax(0, 1fr);
+			gap: 20px;
+		}
+		.workspace[data-view='search'] .grid-area {
+			display: none;
+		}
+		.workspace[data-view='search'].searching:has(.grid-area) {
+			display: block;
+			overflow-y: auto;
+			max-width: 600px;
+			align-self: center;
+			width: 100%;
+		}
+		.workspace[data-view='week'] .side,
+		.workspace[data-view='list'] .grid-area,
+		.workspace[data-view='list'] .week-info {
+			display: none;
+		}
+		.grid-area,
+		.side {
+			flex: 1;
+		}
+		.week-info {
+			display: flex;
 			align-items: center;
-			justify-content: center;
-			min-height: 2.25rem;
-			padding: 0.375rem 0.75rem;
-			border: 1px solid var(--theme-accent-border, hsl(0, 60%, 80%));
-			font-size: 0.875rem;
+			justify-content: space-between;
+		}
+		.notice {
+			margin: 6px 0 0;
+		}
+		.workspace[data-view='week'] + .notice {
+			margin-top: -26px;
+		}
+		.workspace[data-view='week']:has(.week-info .badge) + .notice {
+			margin-top: 4px;
+		}
+		.footer-actions {
+			margin-top: 6px;
+			display: flex;
+			gap: 8px;
+			justify-content: space-between;
+		}
+		.footer-actions .action {
+			width: 212px;
+		}
+		.footer-actions .add-class,
+		.side .gradesim,
+		.side .find-schedule,
+		.side .search-link,
+		.hint {
+			display: none;
+		}
+	}
+	@media (max-width: 719px) {
+		.planner-screen {
+			padding: calc(12px + env(safe-area-inset-top, 0px)) 16px 4px;
+		}
+		.planner-header {
+			display: grid;
+			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-rows: 38px auto;
+			gap: 6px 8px;
+			margin-bottom: 12px;
+		}
+		.plan-choice {
+			max-width: none;
+		}
+		.tools {
+			grid-area: 1/2;
+		}
+		.planner-header .term {
+			grid-area: 2/1/3/-1;
+			justify-self: start;
+			margin: 0;
+			max-width: 100%;
+		}
+		.planner-header:has(.views) .term {
+			max-width: calc(100% - 128px);
+		}
+		.views {
+			grid-area: 2/2;
+			justify-self: end;
+		}
+		.friends {
+			width: auto;
+			padding: 0 14px;
+		}
+		.friends span {
+			display: inline;
+		}
+		.tools .primary,
+		.footer-actions .gradesim {
+			display: none;
+		}
+		.workspace[data-view='search'] {
+			display: flex;
+			flex-direction: column;
+			gap: 0;
+			overflow-y: auto;
+			margin: -10px;
+			padding: 22px 10px 10px;
+		}
+		.workspace[data-view='search'].searching:has(.grid-area) {
+			display: flex;
+			align-self: stretch;
+			width: auto;
+			max-width: none;
+		}
+		.workspace[data-view='search'] .search-area {
+			flex: none;
+			overflow: visible;
+			margin: 0;
+			padding: 0;
+		}
+		.empty {
+			flex: none;
+			gap: 8px;
+			margin-top: 32px;
+			background: transparent;
+			box-shadow: none;
+		}
+		.empty img {
+			width: 155px;
+			height: 116px;
+			margin-bottom: 0;
+		}
+		.searching .empty {
+			display: none;
+		}
+		.workspace[data-view='week'] + .notice,
+		.notice {
+			margin: 6px 0;
+		}
+		.workspace {
+			gap: 10px;
+		}
+		.week-info {
+			flex-wrap: wrap;
+			gap: 6px;
+		}
+		.week-info .badge {
+			min-height: 32px;
+		}
+		.footer-actions {
+			margin-top: 4px;
+		}
+		.footer-actions .action {
+			flex: 1;
+			padding: 0 6px;
+		}
+		.footer-actions .find-schedule {
+			background: var(--theme-surface-3);
+		}
+		.find-schedule :global(span[aria-hidden='true']) {
+			display: none;
+		}
+		.footer-actions .add-class {
+			display: inline-flex;
+		}
+	}
+	@media (max-width: 359px) {
+		.planner-screen {
+			padding-inline: 12px;
+		}
+		.full {
+			display: none;
+		}
+		.short {
+			display: inline;
+		}
+		.legend {
+			gap: 10px;
+		}
+		.views button {
+			padding-inline: 10px;
+		}
+		.planner-header:has(.views) .term {
+			max-width: calc(100% - 114px);
+			font-size: 12px;
+		}
+		.term :global(.term-filter-chip__button.map-chrome-chip) {
+			padding-inline: 8px;
+			gap: 4px;
+		}
+		.embedded .friends span {
+			display: none;
+		}
+	}
+	@media (max-height: 540px) {
+		.planner-screen {
+			padding-top: 8px;
+		}
+		.workspace {
+			min-height: 270px;
 		}
 	}
 </style>

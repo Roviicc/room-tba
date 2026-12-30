@@ -1,0 +1,107 @@
+.student-schedule {
+	--schedule-bg: var(--theme-surface-2, #f3f1f1);
+	--schedule-surface: var(--theme-surface, white);
+	--schedule-soft: var(--theme-surface-3, #e8e4e3);
+	--schedule-muted: var(--theme-text-2, #645551);
+	--schedule-brand: var(--theme-accent-text, #911b19);
+	--schedule-fill: var(--theme-accent-fill, #791a18);
+	--schedule-shadow: 0 1px 3px #281e1c14, 0 4px 12px #281e1c14;
+	flex: 1;
+	min-height: 0;
+	min-width: 0;
+	align-self: stretch;
+	color: var(--theme-text, #1f1a19);
+	font-size: 1rem;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+
+:root[data-theme="dark"] .student-schedule {
+	--schedule-shadow: none;
+	--schedule-bg: #0e0c0b;
+	--schedule-soft: var(--theme-surface-2, #2b2523);
+}
+
+.student-schedule :is(button:not(:disabled), a, summary) {
+	cursor: pointer;
+}
+
+.student-schedule :is(a, button, summary):focus-visible {
+	outline: 2px solid var(--schedule-brand);
+	outline-offset: 2px;
+}
+
+.student-schedule .schedule-card {
+	background: var(--schedule-surface);
+	box-shadow: var(--schedule-shadow);
+	border-radius: 1rem;
+}
+
+.student-schedule .schedule-action {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.5rem;
+	padding: 0.5rem 0.75rem;
+	font-size: 0.875rem;
+	line-height: 1.25rem;
+	font-weight: 600;
+	text-align: center;
+	background: var(--schedule-soft);
+	border-radius: 1rem;
+}
+
+.student-schedule .schedule-primary {
+	width: 100%;
+	background: var(--schedule-fill);
+	color: white;
+	padding-block: 0.5625rem;
+}
+
+.student-schedule .schedule-row {
+	display: grid;
+	grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 0.5rem;
+	width: 100%;
+	text-align: left;
+	padding: 0.5rem 0.75rem;
+	border-radius: inherit;
+	font-weight: 600;
+}
+
+.student-schedule .schedule-time {
+	font-variant-numeric: tabular-nums;
+	font-size: 0.875rem;
+	line-height: 1.25rem;
+}
+
+.student-schedule .schedule-caption {
+	display: block;
+	font-size: 0.875rem;
+	font-weight: 400;
+	line-height: 1.25rem;
+	color: var(--schedule-muted);
+}
+
+.student-schedule .schedule-direction {
+	width: 1.25rem;
+	height: 1.25rem;
+	background: currentColor;
+	mask: url("/ui/directions.svg") center / contain no-repeat;
+}
+
+@media (hover: hover) {
+	.student-schedule :is(a.schedule-row, button.schedule-row):hover {
+		background: var(--theme-accent-soft, #fff1ef);
+	}
+	.student-schedule .schedule-action:hover {
+		filter: brightness(0.94);
+	}
+}
+
+@media (max-width: 22rem) {
+	.student-schedule .schedule-action {
+		padding-inline: 0.5rem;
+	}
+}

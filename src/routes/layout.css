@@ -21,6 +21,21 @@
 	--shadow-lg: 0 4px 10px hsl(5 35% 18% / 0.07), 0 20px 44px hsl(5 35% 18% / 0.11);
 }
 
+:root {
+	--theme-surface: #fff;
+	--theme-surface-2: #f4f1f1;
+	--theme-surface-3: #eae6e5;
+	--theme-text: #201a19;
+	--theme-text-2: #635451;
+	--theme-text-muted: #6b5d59;
+	--theme-accent-fill: #801919;
+	--theme-accent-text: #801919;
+	--theme-accent-soft: #fff2f1;
+	--theme-border: #e8e4e3;
+	--theme-border-strong: #806c66;
+	--theme-focus: #0051ff;
+}
+
 @media (hover: none) {
 	:where(button, [role="button"], summary) {
 		-webkit-tap-highlight-color: transparent;
@@ -42,8 +57,9 @@
 }
 
 @media screen {
-	:root[data-theme='dark'] {
+	:root[data-theme="dark"] {
 		color-scheme: dark;
+		--theme-focus: #88b4ff;
 
 		--color-page: hsl(20, 8%, 11%);
 		--color-card: hsl(20, 7%, 15%);
@@ -114,17 +130,17 @@
 		--theme-purple-border: #634a78;
 	}
 
-	:where(:root[data-theme='dark']) {
+	:where(:root[data-theme="dark"]) {
 		background: var(--theme-surface);
 		color: var(--theme-text);
 	}
 
-	:root[data-theme='dark'] .maplibregl-ctrl-attrib {
+	:root[data-theme="dark"] .maplibregl-ctrl-attrib {
 		background: var(--theme-surface-translucent);
 		color: var(--theme-text-2);
 	}
 
-	:root[data-theme='dark'] .maplibregl-ctrl-attrib a {
+	:root[data-theme="dark"] .maplibregl-ctrl-attrib a {
 		color: var(--theme-text);
 	}
 }

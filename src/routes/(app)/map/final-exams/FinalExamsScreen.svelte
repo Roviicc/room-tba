@@ -1,264 +1,418 @@
 <script lang="ts">
-	import CalendarX from '@lucide/svelte/icons/calendar-x';
-	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import Info from '@lucide/svelte/icons/info';
+	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Search from '@lucide/svelte/icons/search';
+	import X from '@lucide/svelte/icons/x';
+	import { onMount } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { goto } from '$app/navigation';
 	import { getFinalExams } from '#lib/functions/final-exams.remote.js';
-	import FinalExamsList from '#lib/components/room/FinalExamsList.svelte';
 	import TermSelector from '#lib/components/TermSelector.svelte';
 	import { getTermStore } from '#lib/utils/context.js';
-	import { FINALS_SCOPE_NOTE, formatExamDate } from '#lib/utils/final-exams/final-exams.js';
-	import { trapFocus } from '#lib/utils/focus-trap.js';
+	import { getRoomCanonicalPath } from '#lib/utils/entity/entity-urls.js';
+	import { FINALS_SCOPE_NOTE, formatExamTime } from '#lib/utils/final-exams/final-exams.js';
 	import { fullScreenReveal } from '#lib/utils/motion.js';
 	import { finalsWindowLabel } from '#lib/utils/term/term-calendar.js';
-	import type { FinalExamRow } from '#lib/utils/types.js';
+	import type { FinalExamRow } from '#lib/utils/types.d.ts';
+	import ScheduleMessage from '../today/ScheduleMessage.svelte';
+	import '../today/schedule.css';
 
+	let {
+		filter = $bindable(''),
+		returnToToday = false
+	}: { filter?: string; returnToToday?: boolean } = $props();
 	const termStore = getTermStore();
 	const reducedMotion = new MediaQuery('(prefers-reduced-motion: reduce)');
-
-	let screenEl = $state<HTMLDivElement | null>(null);
-	let filter = $state('');
-
-	function close() {
-		goto('/map');
-	}
-
-	$effect(() => {
-		if (!screenEl) return;
-		return trapFocus(screenEl, { onEscape: close });
+	const dateFormat = new Intl.DateTimeFormat('en-PH', {
+		weekday: 'long',
+		month: 'long',
+		day: 'numeric',
+		timeZone: 'UTC'
 	});
 
-	const exams = $derived(
-		termStore.activeTermId == null
-			? Promise.resolve([])
-			: getFinalExams({ termId: termStore.activeTermId })
-	);
-
-	const finalsWindow = $derived(finalsWindowLabel(termStore.activeTermId));
-
-	function groupByDate(rows: FinalExamRow[], needle: string) {
-		const groups = new Map<string, FinalExamRow[]>();
-		for (const exam of rows) {
-			const match =
-				!needle ||
-				[exam.courseCode, exam.courseTitle, exam.section, exam.roomCode].some((part) =>
-					part?.toUpperCase().includes(needle)
-				);
-			if (!match) continue;
-			const group = groups.get(exam.examDate);
-			if (group) group.push(exam);
-			else groups.set(exam.examDate, [exam]);
+	let input: HTMLInputElement;
+	let waitingForTerm = $state(true);
+	let aboutOpen = $state(false);
+	const term = $derived(termStore.activeTermId);
+	const exams = $derived(term == null ? null : getFinalExams({ termId: term }));
+	const rows = $derived(exams?.current);
+	const loading = $derived(exams ? exams.loading : waitingForTerm);
+	const finalsWindow = $derived(finalsWindowLabel(term));
+	const noSchedule = $derived(rows?.length === 0 && !loading && !exams?.error);
+	const groups = $derived.by(() => {
+		const needle = filter.trim().toUpperCase();
+		const result = new Map<string, FinalExamRow[]>();
+		for (const row of rows ?? []) {
+			if (
+				needle &&
+				![row.courseCode, row.courseTitle, row.section, row.roomCode].some((value) =>
+					value?.toUpperCase().includes(needle)
+				)
+			)
+				continue;
+			const group = result.get(row.examDate);
+			if (group) group.push(row);
+			else result.set(row.examDate, [row]);
 		}
-		return [...groups.entries()];
+		return result;
+	});
+
+	onMount(() => {
+		void termStore.init().finally(() => {
+			waitingForTerm = false;
+		});
+	});
+
+	function clearSearch() {
+		filter = '';
+		input.focus();
+	}
+
+	function retry() {
+		if (!exams) {
+			// A failed term bootstrap is cached for the lifetime of the app.
+			window.location.reload();
+			return;
+		}
+		// Errors are exposed by the query and rendered in place.
+		void exams.refresh().catch(() => {});
 	}
 </script>
 
+{#snippet rowContent(exam: FinalExamRow)}
+	<span class="schedule-time">
+		{formatExamTime(exam.startsAt)}
+		<span class="schedule-caption">{formatExamTime(exam.endsAt)}</span>
+	</span>
+	<span>
+		{exam.courseCode}{exam.section ? ' ' + exam.section : ''}
+		{#if exam.courseTitle}<span class="sr-only">, {exam.courseTitle}</span>{/if}
+		<span class="schedule-caption">{exam.roomCode || 'Room TBA'}</span>
+	</span>
+	{#if exam.roomId && exam.roomCode}
+		<ChevronRight size={20} class="text-(--schedule-muted)" aria-hidden="true" />
+	{/if}
+{/snippet}
+
 <div
-	bind:this={screenEl}
-	class="finals-screen pointer-events-auto z-150 flex min-h-0 min-w-0 flex-[1_1_auto] flex-col gap-3 self-stretch overflow-hidden"
-	role="dialog"
-	aria-modal="true"
-	aria-labelledby="finals-screen-title"
+	class="student-schedule finals-screen pointer-events-auto overflow-y-auto"
 	in:fly={fullScreenReveal(reducedMotion.current)}
 >
-	<header class="-ml-2 flex items-center gap-1">
-		<button
-			type="button"
-			class="finals-back"
-			onclick={close}
-			aria-label="Back to map"
-			title="Back to map"
-		>
-			<ChevronLeft size={22} aria-hidden="true" />
-		</button>
-		<h1 class="finals-title m-0 text-[1.25rem] font-extrabold" id="finals-screen-title">
-			Final exams
-		</h1>
-	</header>
-
-	<div class="flex max-w-[52rem] flex-wrap items-center gap-x-3 gap-y-2">
-		{#if termStore.terms.length > 0}
-			<TermSelector variant="chip" />
-		{/if}
-		<details class="finals-about text-[0.8125rem]">
-			<summary
-				class="inline-flex min-h-11 cursor-pointer items-center font-semibold focus-visible:outline-offset-2"
-				>About these times</summary
-			>
-			<p class="mx-0 mt-0 mb-1 max-w-[52rem]" role="note">{FINALS_SCOPE_NOTE}</p>
-		</details>
-	</div>
-
-	<svelte:boundary>
-		{#snippet pending()}
-			<p class="finals-status m-0 text-[0.875rem]" role="status">Loading final exams…</p>
-		{/snippet}
-		{#snippet failed()}
-			<p class="finals-status m-0 text-[0.875rem]" role="alert">Final exams could not load.</p>
-		{/snippet}
-		{@const rows = await exams}
-		{@const byDate = groupByDate(rows, filter.trim().toUpperCase())}
-		{#if rows.length > 0}
-			<label
-				class="finals-search flex max-w-[26rem] items-center gap-2 rounded-[0.625rem] px-3 py-2"
-			>
-				<Search size={16} aria-hidden="true" />
-				<input
-					type="search"
-					placeholder="Filter by course, section, or room…"
-					bind:value={filter}
-					aria-label="Filter final exams"
-				/>
-			</label>
-		{/if}
-
-		<div class="flex flex-1 flex-col gap-4 overflow-y-auto pb-4">
-			{#if rows.length === 0}
-				<div
-					class="finals-empty mx-0 my-auto flex flex-col items-center gap-2 px-4 py-8 text-center"
+	<div class="finals-layout">
+		<header class="flex min-w-0 flex-col gap-2">
+			<div class="flex items-center gap-1">
+				<a
+					class="back"
+					href="/map/today"
+					aria-label="Back to Today"
+					onclick={(event) => {
+						if (!returnToToday || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+							return;
+						event.preventDefault();
+						history.back();
+					}}
 				>
-					<CalendarX size={32} aria-hidden="true" />
-					<h2 class="finals-empty__title m-0 text-[1rem] font-bold">No schedule published yet</h2>
-					<p class="finals-status m-0 max-w-[24rem] text-[0.875rem]">
-						The registrar hasn't released final exams for this term.{#if finalsWindow}{' '}The
-							academic calendar sets them for
-							<span class="whitespace-nowrap">{finalsWindow}</span>.{/if}
-					</p>
-					<a class="finals-empty__action" href="/map/calendar">See academic calendar</a>
+					<ArrowLeft size={24} aria-hidden="true" />
+				</a>
+				<h1 class="text-2xl font-bold">Final exams</h1>
+			</div>
+			<div class="term flex min-h-9 items-center justify-between gap-2 text-sm font-semibold">
+				<span class="text-(--schedule-muted)">Semester</span>
+				{#if termStore.terms.length}
+					<TermSelector variant="chip" />
+				{:else}
+					<span>{waitingForTerm ? 'Loading…' : 'Unavailable'}</span>
+				{/if}
+			</div>
+
+			<div>
+				<label for="exam-filter" class="mb-1 block text-sm font-semibold text-(--schedule-muted)">
+					Course, section or room
+				</label>
+				<div class="search">
+					<Search size={20} aria-hidden="true" />
+					<input
+						id="exam-filter"
+						type="search"
+						placeholder="Search final exams"
+						bind:this={input}
+						bind:value={filter}
+						class="min-w-0 flex-1"
+					/>
+					{#if filter}
+						<button type="button" class="clear" aria-label="Clear search" onclick={clearSearch}>
+							<X size={18} aria-hidden="true" />
+						</button>
+					{/if}
 				</div>
-			{:else if byDate.length === 0}
-				<p class="finals-status m-0 text-[0.875rem]">No exams match “{filter}”.</p>
+			</div>
+		</header>
+
+		<div class="results flex min-w-0 flex-col gap-4" aria-live="polite" aria-busy={loading}>
+			{#if loading}
+				<p class="font-semibold" role="status">Loading final exams…</p>
+				<div class="schedule-card -mt-1 flex flex-col gap-6 p-5" aria-hidden="true">
+					{#each [1, 2, 3] as i (i)}
+						<div class="placeholder"></div>
+					{/each}
+				</div>
+			{:else if exams?.error || !rows}
+				<ScheduleMessage
+					illustration="offline"
+					heading="Couldn’t load final exams"
+					description={exams
+						? 'Check your connection and try again. Your filters will stay in place.'
+						: 'Check your connection and reload the schedule.'}
+				>
+					{#snippet action()}
+						<button class="schedule-action schedule-primary" type="button" onclick={retry}>
+							<RotateCcw size={18} aria-hidden="true" /> Try again
+						</button>
+					{/snippet}
+				</ScheduleMessage>
+			{:else if noSchedule}
+				<ScheduleMessage
+					illustration="no-classes"
+					heading="No exams for this term"
+					description={finalsWindow
+						? 'No schedule published yet. The exam period is ' + finalsWindow + '.'
+						: 'Check another semester or look up the exam period.'}
+				>
+					{#snippet action()}
+						<a class="schedule-action schedule-primary" href="/map/calendar"
+							>See academic calendar</a
+						>
+					{/snippet}
+				</ScheduleMessage>
+			{:else if !groups.size}
+				<ScheduleMessage
+					illustration="no-classes"
+					heading="No matching exams"
+					description={'No exams match “' +
+						filter.trim() +
+						'”. Try another course, section or room.'}
+				>
+					{#snippet action()}
+						<button class="schedule-action schedule-primary" type="button" onclick={clearSearch}
+							>Clear search</button
+						>
+					{/snippet}
+				</ScheduleMessage>
 			{:else}
-				{#each byDate as [date, dayExams] (date)}
-					<section class="flex max-w-[52rem] flex-col gap-2" aria-label={formatExamDate(date)}>
-						<h2 class="finals-day__heading sticky top-0 m-0 px-0 py-1 text-[0.9375rem] font-bold">
-							{formatExamDate(date)}
-							<span class="finals-day__count font-medium">({dayExams.length})</span>
-						</h2>
-						<FinalExamsList exams={dayExams} showRoom={true} />
+				{#each groups as [date, dayExams] (date)}
+					<section aria-labelledby={'exams-' + date}>
+						<div class="mb-2 flex items-baseline justify-between gap-2">
+							<h2 class="font-semibold" id={'exams-' + date}>
+								{dateFormat.format(new Date(date))}
+							</h2>
+							<span class="schedule-caption"
+								>{dayExams.length} {dayExams.length === 1 ? 'exam' : 'exams'}</span
+							>
+						</div>
+						<ul class="schedule-card">
+							{#each dayExams as exam (exam.id)}
+								<li title={exam.courseTitle ?? undefined}>
+									{#if exam.roomId && exam.roomCode}
+										<a class="schedule-row" href={getRoomCanonicalPath({ id: exam.roomId })}>
+											{@render rowContent(exam)}
+										</a>
+									{:else}
+										<div class="schedule-row">{@render rowContent(exam)}</div>
+									{/if}
+								</li>
+							{/each}
+						</ul>
 					</section>
 				{/each}
 			{/if}
 		</div>
-	</svelte:boundary>
+
+		<footer>
+			<div class="flex flex-wrap items-center justify-between gap-1">
+				<button
+					class="about"
+					type="button"
+					aria-expanded={aboutOpen}
+					aria-controls="exam-times"
+					onclick={() => (aboutOpen = !aboutOpen)}
+				>
+					<Info size={18} aria-hidden="true" /> About these times
+				</button>
+				{#if !noSchedule}
+					<a class="schedule-action" href="/map/calendar">Academic calendar</a>
+				{/if}
+			</div>
+			<p class="schedule-caption mt-1" hidden={!aboutOpen} id="exam-times">{FINALS_SCOPE_NOTE}</p>
+		</footer>
+	</div>
 </div>
 
 <style>
 	.finals-screen {
-		padding: 1rem 1.25rem calc(1rem + env(safe-area-inset-bottom, 0px));
-		background: var(--theme-surface, hsl(0, 0%, 98%));
+		background: var(--schedule-bg);
 	}
-
-	/* Rules that start with all: unset stay whole here: unlayered, it would
-	   override any utility on the same element. */
-	.finals-back {
-		all: unset;
-		box-sizing: border-box;
-		display: inline-flex;
-		flex: 0 0 auto;
+	.finals-layout {
+		max-width: 41.25rem;
+		margin-inline: auto;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 1rem;
+		padding: 1rem 1.25rem;
+	}
+	.back,
+	.clear {
+		display: grid;
+		place-items: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		border-radius: 50%;
+		color: var(--schedule-muted);
+	}
+	.term :global(.term-filter-chip__button) {
+		border: 0;
+		padding: 0.5rem;
+		background: transparent;
+		box-shadow: none;
+		color: inherit;
+		min-height: 0;
+		height: auto;
+		font: inherit;
+	}
+	.term :global(.term-filter-chip__button svg:first-child) {
+		display: none;
+	}
+	.term :global(.term-filter-chip__button span) {
+		max-width: none;
+		white-space: normal;
+	}
+	.search {
+		display: flex;
 		align-items: center;
-		justify-content: center;
-		width: 2.75rem;
-		height: 2.75rem;
-		border-radius: 999px;
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-		cursor: pointer;
+		gap: 0.5rem;
+		padding: 0 0.125rem 0 0.75rem;
+		min-height: 2.5rem;
+		color: var(--schedule-muted);
+		border-radius: 1.5rem;
+		border: 1px solid var(--theme-border-strong, #887571);
+		background: var(--schedule-surface);
+		box-shadow: 0 2px 6px #241c1929;
 	}
-
-	.finals-back:hover {
-		background: var(--theme-accent-soft, hsl(5, 30%, 94%));
-	}
-
-	.finals-back:focus-visible {
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
-	}
-
-	.finals-title {
-		color: var(--theme-text, hsl(0, 0%, 12%));
-	}
-
-	.finals-about {
-		color: var(--theme-text-2, hsl(0, 0%, 40%));
-	}
-
-	.finals-about summary {
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-	}
-
-	.finals-about summary:focus-visible {
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
-	}
-
-	.finals-search {
-		border: 1px solid var(--theme-border, hsl(0, 0%, 85%));
-		background: var(--theme-surface, white);
-		color: var(--theme-text-2, hsl(0, 0%, 45%));
-	}
-
-	.finals-search:focus-within {
-		border-color: var(--theme-accent-text, hsl(5, 53%, 32%));
-	}
-
-	.finals-search input {
-		all: unset;
-		flex: 1;
-		font-size: 0.875rem;
-		color: var(--theme-text, hsl(0, 0%, 12%));
-	}
-
-	.finals-status {
-		color: var(--theme-text-2, hsl(0, 0%, 40%));
-	}
-
-	.finals-empty {
-		color: var(--theme-text-2, hsl(0, 0%, 45%));
-	}
-
-	.finals-empty__title {
-		color: var(--theme-text, hsl(0, 0%, 15%));
-	}
-
-	.finals-empty__action {
-		all: unset;
-		box-sizing: border-box;
-		display: inline-flex;
-		align-items: center;
-		min-height: 2.75rem;
-		margin-top: 0.25rem;
-		padding: 0 1.125rem;
-		border-radius: 999px;
-		background: var(--theme-accent-fill, hsl(5, 53%, 32%));
-		color: #fff;
-		font-size: 0.875rem;
-		font-weight: 700;
-		cursor: pointer;
-	}
-
-	.finals-empty__action:hover {
-		background: var(--theme-accent-fill, hsl(5, 53%, 38%));
-	}
-
-	.finals-empty__action:focus-visible {
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
+	.search:focus-within {
+		outline: 2px solid var(--schedule-brand);
 		outline-offset: 2px;
 	}
-
-	.finals-day__heading {
-		color: var(--theme-text, hsl(0, 0%, 20%));
-		background: var(--theme-surface, hsl(0, 0%, 98%));
+	input {
+		outline: none;
+		color: var(--theme-text, #1f1a19);
 	}
-
-	.finals-day__count {
-		color: var(--theme-text-2, hsl(0, 0%, 45%));
+	input::placeholder {
+		color: var(--schedule-muted);
 	}
-
-	/* Padding stays here: Entry.svelte's unlayered `.ui-layer > :global(.finals-screen)`
-	   also sets padding-bottom on mobile. */
-	@media (max-width: 48rem) {
+	input::-webkit-search-cancel-button {
+		display: none;
+	}
+	.placeholder {
+		background: var(--schedule-soft);
+		border-radius: 0.75rem;
+		width: 2.5rem;
+		height: 2.5rem;
+	}
+	.placeholder::before,
+	.placeholder::after {
+		content: '';
+		display: block;
+		background: inherit;
+		border-radius: inherit;
+		position: relative;
+		top: 0.25rem;
+		left: 3.25rem;
+		height: 0.75rem;
+		width: 10rem;
+		margin-bottom: 0.5rem;
+	}
+	.placeholder::after {
+		width: 7rem;
+	}
+	li + li {
+		border-top: 1px solid var(--theme-border, #e8e4e3);
+	}
+	li:first-child {
+		border-top-left-radius: inherit;
+		border-top-right-radius: inherit;
+	}
+	li:last-child {
+		border-bottom-left-radius: inherit;
+		border-bottom-right-radius: inherit;
+	}
+	.finals-screen .schedule-row {
+		padding-block: 0.75rem;
+	}
+	.finals-screen .schedule-row:focus-visible {
+		outline-offset: -2px;
+	}
+	.about {
+		display: inline-flex;
+		gap: 0.5rem;
+		align-items: center;
+		font-size: 0.875rem;
+		line-height: 1.25rem;
+		font-weight: 600;
+		padding: 0.5rem 0.25rem;
+		color: var(--schedule-brand);
+	}
+	footer .schedule-action {
+		padding-inline: 0.5rem;
+	}
+	@media (max-width: 63.999rem) and (min-height: 38rem) {
+		header,
+		footer {
+			position: sticky;
+			z-index: 1;
+			background: var(--schedule-bg);
+		}
+		header {
+			top: 0;
+			box-shadow:
+				0 -1rem var(--schedule-bg),
+				0 0.5rem var(--schedule-bg);
+		}
+		footer {
+			bottom: 0;
+			box-shadow:
+				0 -0.5rem var(--schedule-bg),
+				0 1rem var(--schedule-bg);
+		}
 		.finals-screen {
-			padding: 0.75rem 0.75rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
+			scroll-padding-block: 11rem 4rem;
+		}
+	}
+	@media (min-width: 64rem) {
+		.finals-layout {
+			max-width: 73.375rem;
+			grid-template-columns: minmax(20rem, 24.375rem) minmax(0, 1fr);
+			grid-template-rows: auto 1fr;
+			column-gap: 4rem;
+			padding-top: 1.5rem;
+		}
+		.results {
+			grid-column: 2;
+			grid-row: 1 / 3;
+		}
+		header {
+			position: sticky;
+			top: 1.5rem;
+		}
+		footer {
+			align-self: start;
+			position: sticky;
+			top: 11rem;
+		}
+	}
+	@media (max-width: 22rem) {
+		.finals-layout {
+			padding-inline: 1rem;
 		}
 	}
 </style>

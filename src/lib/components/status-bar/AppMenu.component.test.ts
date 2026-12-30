@@ -19,6 +19,7 @@ vi.mock('#lib/utils/context.js', async (importOriginal) => ({
 	getAdminAuthStore: () => adminAuthStore,
 	getAnnouncementsStore: () => announcementsStore,
 	getMapToolsStore: () => mapToolsStore,
+	getMapTypeStore: () => ({ satelliteAvailable: false, type: 'standard' }),
 	getModalStore: () => modalStore,
 	getOfflineStore: () => offlineStore,
 	getProposalsStore: () => proposalsStore,
@@ -127,4 +128,19 @@ describe('AppMenu help entry', () => {
 		expect(modalStore.type).toBe('landing');
 		expect(modalStore.landingTab).toBe('welcome');
 	});
+});
+
+test('the You destination opens account actions and closes with Escape', async () => {
+	render(AppMenu, { props: { mobile: true } });
+	const trigger = screen.getByRole('button', { name: 'You' });
+	expect(trigger).toHaveAttribute('aria-expanded', 'false');
+	await fireEvent.click(trigger);
+	expect(trigger).toHaveAttribute('aria-expanded', 'true');
+	const panel = document.getElementById(trigger.getAttribute('aria-controls') ?? '');
+	if (!panel) throw new Error('Missing account menu');
+	expect(panel).toHaveAttribute('role', 'dialog');
+	expect(panel).toBeVisible();
+	await fireEvent.keyDown(panel, { key: 'Escape' });
+	expect(trigger).toHaveAttribute('aria-expanded', 'false');
+	expect(panel).not.toBeInTheDocument();
 });

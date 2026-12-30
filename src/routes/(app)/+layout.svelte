@@ -145,7 +145,10 @@
 	const savedPlacesStore = initSavedPlacesStore(new SavedPlacesStore());
 	const modalStore = initModalStore(new ModalStore());
 	const termStore = initTermStore(
-		new TermStore(() => ['/(app)/map/planner', '/(app)/amis-planner'].includes(page.route.id ?? ''))
+		new TermStore(
+			() =>
+				page.route.id?.startsWith('/(app)/map/planner') || page.route.id === '/(app)/amis-planner'
+		)
 	);
 	const plannerStore = initPlannerStore(new PlannerStore(() => termStore.activeTermId));
 	const friendsStore = initFriendsStore(new FriendsStore(() => plannerStore.plans));

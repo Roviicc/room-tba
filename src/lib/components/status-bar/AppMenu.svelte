@@ -52,12 +52,14 @@
 	import '../map-chrome/map-chrome.css';
 
 	type Props = {
+		mobile?: boolean;
+		open?: boolean;
 		/** Optional so the menu can be dropped into any chrome without each host
         re-implementing sign-out. */
 		onSignOut?: () => void | Promise<void>;
 	};
 
-	const { onSignOut = defaultSignOut }: Props = $props();
+	let { onSignOut = defaultSignOut, mobile = false, open = $bindable(false) }: Props = $props();
 	const adminAuthStore = getAdminAuthStore();
 	const announcementsStore = getAnnouncementsStore();
 	const mapToolsStore = getMapToolsStore();
@@ -79,7 +81,6 @@
 		closePanel();
 	}
 
-	let open = $state(false);
 	let triggerEl = $state<HTMLButtonElement | null>(null);
 	let panelEl = $state<HTMLDivElement | null>(null);
 	let panelStyle = $state('');
@@ -241,16 +242,26 @@
 	<button
 		bind:this={triggerEl}
 		type="button"
-		class="app-menu__trigger map-chrome-chip"
+		class="app-menu__trigger"
+		class:map-chrome-chip={!mobile}
 		aria-expanded={open}
 		aria-haspopup="dialog"
 		aria-controls="app-menu-panel"
-		aria-label="App menu"
+		aria-label={mobile ? 'You' : 'App menu'}
 		onclick={toggleOpen}
 	>
-		<Menu size={14} aria-hidden="true" />
-		<span>Menu</span></button
-	>
+		{#if mobile}
+			<span
+				class="profile-icon"
+				aria-hidden="true"
+				style:--icon={open ? 'url(/ui/you-filled.svg)' : 'url(/ui/you-line.svg)'}
+			></span>
+			<span>You</span>
+		{:else}
+			<Menu size={14} aria-hidden="true" />
+			<span>Menu</span>
+		{/if}
+	</button>
 
 	<div class="app-menu__shortcuts-host" aria-hidden="true">
 		<KeyboardShortcutsChip compact />

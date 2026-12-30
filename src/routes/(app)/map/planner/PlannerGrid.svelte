@@ -1,15 +1,17 @@
 <script lang="ts">
-	import { getPlannerBlockColor } from '#lib/utils/schedule-renderer.js';
+	import { onMount } from 'svelte';
+	import LineIcon from '#lib/components/map-chrome/LineIcon.svelte';
 	import { sectionBlocks } from '#lib/utils/planner/conflicts.js';
 	import { alternativeOfferings } from '#lib/utils/planner/alternatives.js';
 	import { blockShape } from '#lib/utils/planner/block-shape.js';
 	import { formatMinutesRange, formatSectionType } from '#lib/utils/planner/format.js';
 	import type { Conflict, ScheduleBlock } from '#lib/utils/planner/conflicts.js';
 	import type { PlannedSection } from '#lib/utils/planner/types.js';
-	import type { ClassMapValue } from '#lib/utils/types.js';
+	import type { ClassMapValue } from '#lib/utils/types.d.ts';
 	import { getEscapeActions } from '#lib/utils/context.js';
 
 	interface Props {
+		embedded?: boolean;
 		sections: PlannedSection[];
 		conflicts: Conflict[];
 		/** All class rows for the plan's courses — the source for drag targets (#506). */
@@ -22,6 +24,7 @@
 	}
 
 	const {
+		embedded = false,
 		sections,
 		conflicts,
 		alternatives = [],
@@ -48,23 +51,38 @@
 	]);
 
 	const START_HOUR = $derived(
-		Math.max(6, Math.min(8, ...allBlocks.map((b) => Math.floor(b.startMin / 60))))
+		Math.max(6, Math.min(7, ...allBlocks.map((b) => Math.floor(b.startMin / 60))))
 	);
 	const END_HOUR = $derived(
 		Math.min(22, Math.max(17, ...allBlocks.map((b) => Math.ceil(b.endMin / 60))))
 	);
 	const TOTAL_MIN = $derived((END_HOUR - START_HOUR) * 60);
 	const HOURS = $derived(Array.from({ length: END_HOUR - START_HOUR }, (_, i) => START_HOUR + i));
-	const dayCount = $derived.by(() =>
-		sections.some((s) => sectionBlocks(s).some((b) => b.dayIndex === 5)) ||
-		(ghostBlocksByDay[5]?.length ?? 0) > 0
-			? 6
-			: 5
-	);
+	// A campus day runs on Philippine time, including for students abroad.
+	function campusClock() {
+		const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
+		return { day: now.getUTCDay() - 1, minutes: now.getUTCHours() * 60 + now.getUTCMinutes() };
+	}
 
-	let scrollWidth = $state(0);
-	let gridWidth = $state(0);
-	const overflows = $derived(gridWidth > scrollWidth + 1);
+	let clock = $state(campusClock());
+	onMount(() => {
+		const timer = setInterval(() => (clock = campusClock()), 30_000);
+		return () => {
+			clearInterval(timer);
+			cleanup();
+		};
+	});
+	let chosenDay = $state<number | null>(null);
+	const windowStart = (day: number) => Math.max(0, Math.min(day - 1, DAYS.length - 3));
+	const activeDay = $derived.by(() => {
+		if (chosenDay !== null) return chosenDay;
+		const today = Math.max(clock.day, 0);
+		const start = windowStart(today);
+		if (blocksByDay.slice(start, start + 3).some((day) => day.length)) return today;
+		const firstMeeting = blocksByDay.findIndex((day) => day.length);
+		return firstMeeting < 0 ? today : firstMeeting;
+	});
+	const firstDay = $derived(windowStart(activeDay));
 
 	type GridBlock = ScheduleBlock & {
 		key: string;
@@ -343,79 +361,58 @@
 	}
 
 	const hour12 = (hour: number) => ((hour + 11) % 12) + 1;
-	const hourLabel = (hour: number) => `${hour12(hour)}-${hour12(hour + 1)}`;
+	const selected = $derived(
+		selectedKey ? blocksByDay.flat().find((block) => block.key === selectedKey) : null
+	);
+	function handleKey(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || (!selected && !drag)) return;
+		event.stopPropagation();
+		selectedKey = null;
+		if (drag) cleanup();
+	}
 
 	const topPct = (min: number) => ((min - START_HOUR * 60) / TOTAL_MIN) * 100;
 	const heightPct = (startMin: number, endMin: number) => ((endMin - startMin) / TOTAL_MIN) * 100;
 </script>
 
-<div>
-	<div
-		class="planner-legend flex flex-wrap gap-x-4 gap-y-1 px-0.5 py-1.5 text-[0.75rem] [@media(max-width:640px)]:gap-x-5 [@media(max-width:640px)]:gap-y-1.5 [@media(max-width:640px)]:text-[0.8125rem]"
-		aria-label="Block colors"
-	>
-		<span class="inline-flex items-center gap-1.5 font-semibold">
-			<span
-				class="size-3 flex-none rounded-[0.1875rem] [@media(max-width:640px)]:size-3.5"
-				style:background-color={getPlannerBlockColor('LEC')}
-			></span>
-			Lecture
-		</span>
-		<span class="inline-flex items-center gap-1.5 font-semibold">
-			<span
-				class="size-3 flex-none rounded-[0.1875rem] [@media(max-width:640px)]:size-3.5"
-				style:background-color={getPlannerBlockColor('LAB')}
-			></span>
-			Lab
-		</span>
-		<span class="inline-flex items-center gap-1.5 font-semibold">
-			<span
-				class="size-3 flex-none rounded-[0.1875rem] [@media(max-width:640px)]:size-3.5"
-				style:background-color={getPlannerBlockColor('RCT')}
-			></span>
-			Recitation
-		</span>
+<div class="week-grid" role="group" aria-label="Week timetable">
+	<div class="days" role="group" aria-label="Visible days">
+		{#each DAY_NAMES as day, i (day)}
+			{@const count = blocksByDay[i].length}
+			<button
+				type="button"
+				aria-pressed={activeDay === i}
+				aria-label="{day}, {count} {count === 1 ? 'class' : 'classes'}"
+				class:scheduled={count > 0}
+				onclick={() => {
+					chosenDay = i;
+					selectedKey = null;
+				}}
+			>
+				{day}
+			</button>
+		{/each}
 	</div>
-
-	{#if overflows}
-		<p
-			class="planner-grid__scroll-hint m-0 hidden items-center justify-end px-0.5 pt-0 pb-1.5 text-[0.75rem] font-semibold [@media(max-width:640px)]:flex"
-			aria-hidden="true"
-		>
-			Swipe for more days →
-		</p>
-	{/if}
-	<p class="planner-grid__drag-hint m-0 px-0.5 pt-0 pb-1.5 text-[0.75rem]" role="note">
-		Tap a class for details. Hold and drag it onto a dashed section to switch.
+	<p class="sr-only" id="planner-drag-hint">
+		Select a class for details. Hold and drag onto a dashed section to switch.
 	</p>
-	<div
-		class={[overflows && 'overflow-x-auto [-webkit-overflow-scrolling:touch]']}
-		bind:clientWidth={scrollWidth}
-	>
-		<!-- Mobile (phones): 3.5rem rows fit a three-line label in a 1-hour block. -->
-		<div
-			class="planner-grid grid grid-cols-[3rem_repeat(var(--days,6),minmax(4.5rem,1fr))] overflow-clip rounded-lg [--row:3rem] [@media(max-width:640px)]:grid-cols-[2.75rem_repeat(var(--days,6),minmax(3.5rem,1fr))] [@media(max-width:640px)]:[--row:3.5rem]"
-			style:--days={dayCount}
-			style:--hours={END_HOUR - START_HOUR}
-			bind:offsetWidth={gridWidth}
-		>
-			<div class="planner-grid__time sticky left-0 z-7 flex flex-col pt-6" aria-hidden="true">
-				{#each HOURS as hour (hour)}
-					<div
-						class="planner-grid__hour flex flex-1 items-start justify-center pt-1 text-[0.6875rem] font-semibold [@media(max-width:640px)]:text-[0.75rem]"
-					>
-						{hourLabel(hour)}
-					</div>
+	<div class="timetable">
+		<div class="planner-grid" class:dragging={!!drag} style:--hours={END_HOUR - START_HOUR}>
+			<div class="planner-grid__time" aria-hidden="true">
+				{#each [...HOURS, END_HOUR] as hour (hour)}
+					<div class="planner-grid__hour">{hour12(hour)}</div>
 				{/each}
 			</div>
-			{#each DAYS.slice(0, dayCount) as day, dayIndex (day)}
-				<div class="planner-grid__day flex min-w-0 flex-col">
-					<div
-						class="planner-grid__day-label sticky -top-2.5 z-6 flex h-6 items-center justify-center text-[0.75rem] font-bold [@media(max-height:30rem),(max-width:640px)]:top-0 [@media(max-width:640px)]:text-[0.875rem]"
-					>
-						{DAY_NAMES[dayIndex]}
-					</div>
-					<div class="planner-grid__day-body relative h-[calc(var(--hours,13)*var(--row))]">
+			{#each DAY_NAMES as day, dayIndex (day)}
+				<div
+					class="planner-grid__day"
+					class:outside={dayIndex < firstDay || dayIndex >= firstDay + 3}
+				>
+					<div class="planner-grid__day-label" class:current={dayIndex === activeDay}>{day}</div>
+					<div class="planner-grid__day-body">
+						{#if clock.day === dayIndex && clock.minutes >= START_HOUR * 60 && clock.minutes < END_HOUR * 60}
+							<div class="now" aria-hidden="true" style:top="{topPct(clock.minutes)}%"></div>
+						{/if}
 						{#each blocksByDay[dayIndex] as block (block.key)}
 							<!-- While dragging, other blocks stop intercepting hit-tests so
 							     elementFromPoint resolves to the ghost drop targets under the pointer.
@@ -432,88 +429,41 @@
 								]}
 								class:planner-block--conflict={block.conflicted}
 								class:planner-block--lane={block.colCount > 1}
-								style:top="{topPct(block.boxTop)}%"
-								style:height="{heightPct(block.boxTop, block.boxBottom)}%"
+								style:top="{topPct(embedded ? block.boxTop : block.startMin)}%"
+								style:height="{embedded
+									? heightPct(block.boxTop, block.boxBottom)
+									: heightPct(block.startMin, block.endMin)}%"
 								style:left="calc({(block.col / block.colCount) * 100}% + 1px)"
 								style:width="calc({100 / block.colCount}% - 2px)"
 							>
 								<button
 									type="button"
 									class="planner-block__label"
-									style:background-color={getPlannerBlockColor(block.type)}
-									style:clip-path={block.clip}
-									style:--pt={(block.textTop - block.boxTop) / 60}
-									style:--pb={(block.boxBottom - block.textBottom) / 60}
+									data-type={block.type.trim().toUpperCase()}
+									aria-expanded={selectedKey === block.key}
+									aria-describedby="planner-drag-hint"
+									style:clip-path={embedded ? block.clip : undefined}
+									style:--pt={embedded ? (block.textTop - block.boxTop) / 60 : 0}
+									style:--pb={embedded ? (block.boxBottom - block.textBottom) / 60 : 0}
 									aria-label="{block.courseCode} {formatSectionType(block.type)} {block.section}"
 									title="{block.courseCode} {block.type} {block.section}{block.roomCode
 										? ` in ${block.roomCode}`
 										: ''}, drag to switch section"
 									onclick={() => onBlockClick(block)}
+									onkeydown={handleKey}
 									onpointerdown={(e) => onBlockPointerDown(e, block)}
 									onpointermove={onBlockPointerMove}
 									onpointerup={onBlockPointerUp}
 									onpointercancel={() => cleanup()}
 								>
-									<span
-										class={[
-											'block text-[0.8125rem] leading-[1.15] font-bold',
-											block.colCount > 1 ? 'wrap-anywhere' : 'wrap-break-word'
-										]}
-									>
-										<span>{block.courseCode}</span>
-										<span class={[block.colCount > 1 && 'hidden']}>{block.section}</span>
-									</span>
-									{#if block.roomCode}
-										<span
-											class={[
-												'text-[0.75rem] leading-[1.15] wrap-anywhere [@media(max-width:640px)]:text-[0.8125rem]',
-												block.colCount > 1 ? 'hidden' : 'block'
-											]}
+									<span class="block-course">{block.courseCode}</span>
+									{#if block.colCount === 1}
+										<span class="block-section"
+											>{formatSectionType(block.type)} {block.section}</span
 										>
-											{block.roomCode}
-										</span>
+										{#if block.roomCode}<span class="block-room">{block.roomCode}</span>{/if}
 									{/if}
 								</button>
-								{#if selectedKey === block.key}
-									<div
-										class={[
-											'planner-block__actions absolute top-full z-3 flex w-max max-w-[14rem] flex-col gap-1 rounded-md p-1.5 [@media(max-width:640px)]:gap-1.5',
-											dayIndex >= 3 ? 'right-0 left-auto' : 'left-0'
-										]}
-									>
-										<p
-											class="planner-block__detail m-0 px-1 py-0 text-[0.75rem] leading-[1.4] [@media(max-width:640px)]:text-[0.8125rem]"
-										>
-											<strong>{block.courseCode}</strong>
-											{formatSectionType(block.type)}
-											{block.section}
-											{#if block.conflicted}
-												<span
-													class="planner-block__conflict ml-1 rounded-full px-1.5 py-0 font-bold"
-													>Conflict</span
-												>
-											{/if}
-											<br />
-											{DAY_NAMES[block.dayIndex]}
-											{formatMinutesRange(block.startMin, block.endMin)}{block.roomCode
-												? ` in ${block.roomCode}`
-												: ''}
-										</p>
-										<div class="flex gap-1">
-											<button
-												type="button"
-												onclick={() => onremove(block.courseCode, block.section)}
-											>
-												Remove
-											</button>
-											{#if block.roomCode}
-												<button type="button" onclick={() => onopenroom(block.roomCode ?? '')}>
-													Open room
-												</button>
-											{/if}
-										</div>
-									</div>
-								{/if}
 							</div>
 						{/each}
 
@@ -539,6 +489,37 @@
 			{/each}
 		</div>
 	</div>
+	{#if selected}
+		{@const block = selected}
+		<div class="class-details" role="group" aria-label="Class details">
+			<button
+				class="close"
+				type="button"
+				aria-label="Close class details"
+				onclick={() => (selectedKey = null)}><LineIcon name="Close" size={18} /></button
+			>
+			<strong>{block.courseCode} {formatSectionType(block.type)} {block.section}</strong>
+			{#if block.conflicted}<span class="conflict">Conflict</span>{/if}
+			<p>
+				{DAY_NAMES[block.dayIndex]}
+				{formatMinutesRange(block.startMin, block.endMin)}{block.roomCode
+					? ' · ' + block.roomCode
+					: ''}
+			</p>
+			<div class="flex gap-2">
+				{#if block.roomCode}<button type="button" onclick={() => onopenroom(block.roomCode ?? '')}
+						>Open room</button
+					>{/if}
+				<button
+					type="button"
+					onclick={() => {
+						selectedKey = null;
+						onremove(block.courseCode, block.section);
+					}}>Remove</button
+				>
+			</div>
+		</div>
+	{/if}
 </div>
 
 {#if drag && pointerPos}
@@ -562,131 +543,264 @@
 {/if}
 
 <style>
-	.planner-legend {
-		color: var(--theme-text-2, hsl(0, 0%, 35%));
-	}
-
-	/* Mobile-only affordance that the week grid scrolls sideways (hidden on
-     desktop, where all six days already fit). */
-	.planner-grid__scroll-hint {
-		color: var(--theme-text-2, hsl(0, 0%, 45%));
-	}
-
-	.planner-grid__drag-hint {
-		color: var(--theme-text-2, hsl(0, 0%, 35%));
-	}
-
-	.planner-grid {
-		border: 1px solid var(--theme-border, hsl(0, 0%, 88%));
-		background: var(--theme-surface, white);
-	}
-
-	.planner-grid__time {
-		background: var(--theme-accent-fill, hsl(5, 53%, 28%));
-	}
-
-	.planner-grid__hour {
-		color: white;
-	}
-
-	.planner-grid__day {
-		border-left: 1px solid var(--theme-border, hsl(0, 0%, 90%));
-	}
-
-	.planner-grid__day-label {
-		background: var(--theme-accent-fill, hsl(5, 53%, 32%));
-		color: white;
-	}
-
-	.planner-grid__day-body {
-		background-image:
-			repeating-linear-gradient(
-				to bottom,
-				transparent,
-				transparent calc(var(--row) - 1px),
-				var(--theme-border-strong, hsl(0, 0%, 82%)) calc(var(--row) - 1px),
-				var(--theme-border-strong, hsl(0, 0%, 82%)) var(--row)
-			),
-			repeating-linear-gradient(
-				to bottom,
-				transparent,
-				transparent calc(var(--row) / 2 - 1px),
-				var(--theme-border, hsl(0, 0%, 94%)) calc(var(--row) / 2 - 1px),
-				var(--theme-border, hsl(0, 0%, 94%)) calc(var(--row) / 2)
-			);
-	}
-
-	.planner-block--conflict .planner-block__label {
-		background-image: repeating-linear-gradient(
-			135deg,
-			rgb(0 0 0 / 0.3) 0 0.25rem,
-			transparent 0.25rem 0.5rem
-		);
-	}
-
-	.planner-block--lane .planner-block__label {
-		padding-inline: 0.125rem;
-	}
-
-	/* `all: unset` is unlayered here, so it would override every Tailwind utility
-     on this element; the label's whole rule set stays in this block. */
-	.planner-block__label {
-		all: unset;
-		box-sizing: border-box;
+	.week-grid {
+		position: relative;
 		display: flex;
 		flex-direction: column;
-		justify-content: center;
-		flex: 1;
+		gap: 8px;
+		height: 100%;
 		min-height: 0;
+	}
+	.days {
+		display: none;
+	}
+	.timetable {
+		container-type: size;
+		flex: 1;
+		overflow: auto;
+		background: var(--theme-surface);
+		border-radius: 16px;
+		box-shadow: var(--shadow-card, var(--shadow-md));
+	}
+	.planner-grid {
+		--head: 34px;
+		--row: max(32px, calc((100cqh - var(--head) - 12px) / var(--hours)));
+		display: grid;
+		grid-template-columns: 52px repeat(6, minmax(0, 1fr));
+	}
+	.planner-grid__time {
+		padding-top: var(--head);
+		color: var(--theme-text-2);
+		font-size: 12px;
+		text-align: right;
+		padding-right: 8px;
+	}
+	.planner-grid__hour {
+		height: var(--row);
+		line-height: 16px;
+		transform: translateY(-8px);
+	}
+	.planner-grid__hour:last-child {
+		height: 12px;
+	}
+	.planner-grid__day {
+		min-width: 0;
+	}
+	.planner-grid__day-label {
+		position: sticky;
+		top: 0;
+		z-index: 7;
+		display: grid;
+		place-items: center;
+		background: var(--theme-surface);
+		height: var(--head);
+		font-size: 16px;
+		font-weight: 600;
+	}
+	.current {
+		color: var(--theme-accent-text);
+	}
+	.current::before {
+		content: '';
+		position: absolute;
+		inset: 4px;
+		z-index: -1;
+		background: var(--theme-accent-soft);
+		border-radius: 8px;
+	}
+	.planner-grid__day-body {
+		position: relative;
+		height: calc(var(--hours) * var(--row));
+		border-left: 1px solid var(--theme-border);
+		background: repeating-linear-gradient(
+			to bottom,
+			var(--theme-border) 0 1px,
+			transparent 1px var(--row)
+		);
+		box-shadow: 0 1px var(--theme-border);
+	}
+	.now {
+		position: absolute;
+		z-index: 4;
 		width: 100%;
-		padding: calc(var(--pt) * var(--row) + 0.125rem) 0.25rem calc(var(--pb) * var(--row) + 0.125rem);
-		text-align: center;
-		color: white;
-		cursor: grab;
+		height: 2px;
+		background: var(--color-red-500);
+		pointer-events: none;
+	}
+	.now::before {
+		content: '';
+		position: absolute;
+		left: -3px;
+		top: -2px;
+		width: 6px;
+		height: 6px;
+		background: inherit;
+		border-radius: 100%;
+	}
+	.planner-block {
+		padding-block: 1px;
+	}
+	.planner-block__label {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		min-height: 0;
 		overflow: hidden;
-		/* Long-press starts a drag; don't let iOS select text or show the callout. */
 		user-select: none;
 		-webkit-user-select: none;
 		-webkit-touch-callout: none;
+		border-radius: 2px 8px 8px 2px;
+		background: var(--theme-surface-3);
+		border-left: 3px solid var(--theme-text-2);
+		color: var(--theme-text);
+		text-align: left;
+		cursor: grab;
+		padding: calc(var(--pt) * var(--row) + 3px) 5px calc(var(--pb) * var(--row) + 2px);
+		font-size: 12px;
+		line-height: 1.3;
 	}
-
-	.planner-block__label:focus-visible {
-		outline: 2px solid white;
+	.planner-block__label span {
+		max-width: 100%;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		flex: none;
+	}
+	.block-course {
+		font-weight: 600;
+		font-size: 14px;
+	}
+	.planner-block__label[data-type='LEC'] {
+		background: var(--lec);
+		border-color: var(--lec-line);
+	}
+	.planner-block__label[data-type='LAB'] {
+		background: var(--lab);
+		border-color: var(--lab-line);
+	}
+	.planner-block__label[data-type='RCT'] {
+		background: var(--rec);
+		border-color: var(--rec-line);
+	}
+	.planner-block__label:focus-visible,
+	.planner-block__label[aria-expanded='true'] {
+		outline: 2px solid var(--theme-text);
 		outline-offset: -2px;
 	}
-
-	.planner-block__actions {
-		background: var(--theme-surface, white);
-		border: 1px solid var(--theme-border, hsl(0, 0%, 85%));
-		box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+	.planner-block--conflict .planner-block__label {
+		box-shadow: inset 0 0 0 2px var(--color-bad);
+		background-image: repeating-linear-gradient(
+			135deg,
+			transparent 0 6px,
+			rgb(180 30 30 / 0.1) 6px 10px
+		);
 	}
-
-	.planner-block__detail {
-		color: var(--theme-text, hsl(0, 0%, 25%));
+	.planner-block--lane .planner-block__label {
+		padding-inline: 2px;
 	}
-
-	.planner-block__conflict {
-		background: var(--theme-accent-soft, hsl(0, 85%, 95%));
-		color: var(--theme-accent-text, hsl(0, 85%, 35%));
+	.planner-block--lane .block-course {
+		white-space: normal;
+		overflow-wrap: anywhere;
+		font-size: 11px;
 	}
-
-	/* Same `all: unset` caveat as .planner-block__label above. */
-	.planner-block__actions button {
-		all: unset;
-		box-sizing: border-box;
-		padding: 0.25rem 0.5rem;
-		border-radius: 0.25rem;
-		font-size: 0.6875rem;
-		font-weight: 600;
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
+	.class-details {
+		z-index: 9;
+		position: absolute;
+		bottom: 8px;
+		left: 50%;
+		transform: translateX(-50%);
+		width: min(360px, 100% - 16px);
+		border-radius: 20px;
+		background: var(--theme-surface);
+		box-shadow: var(--shadow-lg);
+		padding: 16px;
+		font-size: 14px;
+	}
+	.class-details p {
+		margin: 8px 0 12px;
+		color: var(--theme-text-2);
+	}
+	.class-details button {
 		cursor: pointer;
+		padding: 0 12px;
+		height: 38px;
+		border-radius: 12px;
+		background: var(--theme-accent-soft);
+		color: var(--theme-accent-text);
+		font-weight: 600;
 	}
-
-	.planner-block__actions button:hover,
-	.planner-block__actions button:focus-visible {
-		background: var(--theme-accent-soft, hsl(5, 53%, 96%));
+	.class-details .close {
+		float: right;
+		display: grid;
+		place-items: center;
+		height: 32px;
+		width: 32px;
+		padding: 0;
+		border-radius: 50%;
 	}
-
+	.conflict {
+		color: var(--color-bad);
+		font-weight: 600;
+	}
+	@media (max-width: 719px) {
+		.days {
+			display: flex;
+			flex: none;
+			border-radius: 12px;
+			background: var(--theme-surface);
+		}
+		.days button {
+			height: 38px;
+			position: relative;
+			flex: 1;
+			border-radius: 12px;
+			cursor: pointer;
+			font-weight: 600;
+			font-size: 14px;
+		}
+		.days button[aria-pressed='true'] {
+			background: var(--theme-accent-fill);
+			color: white;
+		}
+		.days .scheduled::after {
+			content: '';
+			position: absolute;
+			bottom: 7px;
+			left: calc(50% - 2px);
+			height: 4px;
+			width: 4px;
+			background: var(--theme-accent-text);
+			border-radius: 50%;
+		}
+		.days [aria-pressed='true']::after {
+			background: white;
+		}
+		.planner-grid:not(.dragging) {
+			grid-template-columns: 34px repeat(3, minmax(0, 1fr));
+		}
+		.planner-grid:not(.dragging) .outside {
+			display: none;
+		}
+		.planner-grid.dragging {
+			grid-template-columns: 24px repeat(6, minmax(0, 1fr));
+		}
+		.planner-grid__day-label {
+			font-size: 14px;
+		}
+		.block-course {
+			font-size: 12px;
+			font-weight: 500;
+		}
+		.block-section {
+			display: none;
+		}
+		.planner-grid__hour {
+			font-size: 12px;
+		}
+		.planner-block__label {
+			padding-inline: 4px;
+		}
+	}
 	.planner-ghost {
 		border: 2px dashed var(--theme-border-strong, hsl(0, 0%, 55%));
 		background: var(--theme-surface-translucent, hsl(0, 0%, 100%, 0.55));
@@ -707,21 +821,6 @@
 	@media (prefers-reduced-motion: reduce) {
 		.planner-ghost {
 			transition: none;
-		}
-	}
-
-	@media (max-width: 640px) {
-		.planner-block__label {
-			padding-inline: 0.125rem;
-		}
-
-		.planner-block__actions button {
-			display: inline-flex;
-			align-items: center;
-			justify-content: center;
-			min-height: 2.5rem;
-			padding: 0.5rem 0.875rem;
-			font-size: 0.875rem;
 		}
 	}
 </style>

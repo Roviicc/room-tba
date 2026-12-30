@@ -1,13 +1,19 @@
 <script lang="ts">
-	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import LineIcon from '#lib/components/map-chrome/LineIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { leaveGroup, renameGroup, resetLink } from '#lib/functions/planner-groups.remote.js';
 	import type { Membership } from '#lib/stores/new/data/FriendsStore.svelte.js';
 	import { getFriendsStore, getToast } from '#lib/utils/context.js';
 
-	type Props = { membership: Membership; isOwner: boolean; name: string; onInvite: () => void };
-	const { membership, isOwner, name, onInvite }: Props = $props();
+	type Props = {
+		membership: Membership;
+		isOwner: boolean;
+		name: string;
+		onPeople: () => void;
+		onInvite: () => void;
+	};
+	const { membership, isOwner, name, onPeople, onInvite }: Props = $props();
 
 	const friends = getFriendsStore();
 	const toast = getToast();
@@ -56,16 +62,23 @@
 		draft = name;
 		dialog?.showModal();
 	}
+	function closeMenu(event: KeyboardEvent) {
+		if (event.key !== 'Escape' || !menu?.matches(':popover-open')) return;
+		event.preventDefault();
+		menu.hidePopover();
+	}
 </script>
+
+<svelte:window onkeydowncapture={closeMenu} />
 
 <button
 	type="button"
-	class="grid size-11 shrink-0 cursor-pointer place-items-center rounded-full text-ink hover:bg-border"
+	class="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-ink hover:bg-border"
 	popovertarget="group-menu"
 	style="anchor-name: --group-menu"
 	aria-label="Group options"
 >
-	<Ellipsis size={20} aria-hidden="true" />
+	<LineIcon name="More" />
 </button>
 
 <div
@@ -76,24 +89,32 @@
 >
 	<button
 		type="button"
-		class="block min-h-11 w-full cursor-pointer rounded-lg border-0 px-3 py-0 text-left text-[0.9375rem]"
-		onclick={() => (menu?.hidePopover(), onInvite())}>Copy invite link</button
+		class="block min-h-10 w-full cursor-pointer rounded-lg border-0 px-3 py-0 text-left text-[0.9375rem]"
+		onclick={() => (menu?.hidePopover(), onInvite())}>Share invite link</button
+	>
+	<button
+		type="button"
+		class="block min-h-10 w-full rounded-lg px-3 text-left"
+		onclick={() => {
+			menu?.hidePopover();
+			onPeople();
+		}}>{isOwner ? 'Manage people' : 'View people'}</button
 	>
 	{#if isOwner}
 		<button
 			type="button"
-			class="block min-h-11 w-full cursor-pointer rounded-lg border-0 px-3 py-0 text-left text-[0.9375rem]"
+			class="block min-h-10 w-full cursor-pointer rounded-lg border-0 px-3 py-0 text-left text-[0.9375rem]"
 			onclick={openRename}>Rename group</button
 		>
 		<button
 			type="button"
-			class="block min-h-11 w-full cursor-pointer rounded-lg border-0 px-3 py-0 text-left text-[0.9375rem]"
+			class="block min-h-10 w-full cursor-pointer rounded-lg border-0 px-3 py-0 text-left text-[0.9375rem]"
 			onclick={reset}>Get a new link</button
 		>
 	{/if}
 	<button
 		type="button"
-		class="block min-h-11 w-full cursor-pointer rounded-lg border-0 px-3 py-0 text-left text-[0.9375rem]"
+		class="block min-h-10 w-full cursor-pointer rounded-lg border-0 px-3 py-0 text-left text-[0.9375rem]"
 		onclick={leave}>Leave group</button
 	>
 </div>
@@ -115,17 +136,17 @@
 			maxlength="40"
 			required
 			aria-label="Group name"
-			class="box-border min-h-11 w-full rounded-lg px-3 py-0 text-[1rem]"
+			class="box-border min-h-10 w-full rounded-lg px-3 py-0 text-[1rem]"
 		/>
 		<div class="mt-3 flex justify-end gap-2">
 			<button
 				type="button"
-				class="min-h-11 cursor-pointer rounded-full border-0 px-4 py-0 text-[0.9375rem]"
+				class="min-h-10 cursor-pointer rounded-full border-0 px-4 py-0 text-[0.9375rem]"
 				onclick={() => dialog?.close()}>Cancel</button
 			>
 			<button
 				type="submit"
-				class="save min-h-11 cursor-pointer rounded-full border-0 px-4 py-0 text-[0.9375rem] font-semibold"
+				class="save min-h-10 cursor-pointer rounded-full border-0 px-4 py-0 text-[0.9375rem] font-semibold"
 				>Save</button
 			>
 		</div>

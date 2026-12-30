@@ -1,355 +1,464 @@
 <script lang="ts">
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
-	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import Clock from '@lucide/svelte/icons/clock';
 	import MapPin from '@lucide/svelte/icons/map-pin';
+	import Plus from '@lucide/svelte/icons/plus';
+	import { onMount, tick } from 'svelte';
 	import { fly } from 'svelte/transition';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { goto } from '$app/navigation';
-	import { getRoomWalkMinutes } from '#lib/functions/directions.remote.js';
+	import { getClassesByCourseCode } from '#lib/functions/classes.remote.js';
+	import { getRoomById } from '#lib/functions/rooms.remote.js';
 	import { getPlannerStore, getSearchInfo, getTermStore } from '#lib/utils/context.js';
-	import { trapFocus } from '#lib/utils/focus-trap.js';
-	import { noRoomNeededLabel } from '#lib/amis/room-scheduled-types.js';
+	import { getRoomCanonicalPath } from '#lib/utils/entity/entity-urls.js';
 	import { fullScreenReveal } from '#lib/utils/motion.js';
-	import { buildAgenda, leaveByNote } from '#lib/utils/planner/today-agenda.js';
-	import { formatTermDateRange, isDateWithinTerm } from '#lib/utils/term/term-calendar.js';
+	import {
+		buildAgenda,
+		type AgendaDay,
+		type AgendaEntry
+	} from '#lib/utils/planner/today-agenda.js';
+	import {
+		formatTermDateRange,
+		isDateWithinTerm,
+		toManilaDateKey
+	} from '#lib/utils/term/term-calendar.js';
+	import {
+		agendaParts,
+		classLabel,
+		dayLabel,
+		directionsTo,
+		locationLabel,
+		weekdayLabel
+	} from './agenda.js';
+	import ScheduleMessage from './ScheduleMessage.svelte';
+	import TodayMap from './TodayMap.svelte';
+	import WalkNote from './WalkNote.svelte';
+	import './schedule.css';
 
+	let {
+		selectedDate = $bindable(null),
+		routing = $bindable(false)
+	}: {
+		selectedDate?: string | null;
+		routing?: boolean;
+	} = $props();
 	const plannerStore = getPlannerStore();
 	const searchInfo = getSearchInfo();
 	const termStore = getTermStore();
 	const reducedMotion = new MediaQuery('(prefers-reduced-motion: reduce)');
+	const wide = new MediaQuery('(min-width: 48rem)');
+	let now = $state(new Date());
+	let picker = $state<HTMLDivElement>();
+	let waitingForTerm = $state(true);
 
-	let screenEl = $state<HTMLDivElement | null>(null);
-
-	const offTermNote = $derived.by(() => {
-		const term = termStore.activeTerm;
-		if (!term || isDateWithinTerm(term, new Date())) return null;
-		const range = formatTermDateRange(term);
-		return range ? `${term.label} runs ${range}.` : null;
+	onMount(() => {
+		void termStore.init().finally(() => {
+			waitingForTerm = false;
+		});
+		const refresh = () => {
+			now = new Date();
+		};
+		const timer = window.setInterval(refresh, 15000);
+		document.addEventListener('visibilitychange', refresh);
+		return () => {
+			window.clearInterval(timer);
+			document.removeEventListener('visibilitychange', refresh);
+		};
 	});
+
+	const today = $derived(toManilaDateKey(now));
 	const sections = $derived(plannerStore.activePlan?.sections ?? []);
 	const hasPlan = $derived(sections.length > 0);
-	const days = $derived(buildAgenda(offTermNote ? [] : sections));
-
-	const todayLabel = new Date().toLocaleDateString('en-PH', {
-		weekday: 'long',
-		month: 'long',
-		day: 'numeric',
-		timeZone: 'Asia/Manila'
+	const termRange = $derived(termStore.activeTerm && formatTermDateRange(termStore.activeTerm));
+	const days = $derived.by(() => {
+		const term = termStore.activeTerm;
+		return buildAgenda(sections, { now: new Date(today) }).map((day) => {
+			if (term && termRange && !isDateWithinTerm(term, new Date(day.dateKey)))
+				return { ...day, entries: [], emptyLabel: `${term.label} runs ${termRange}.` };
+			return day;
+		});
 	});
+	const index = $derived(
+		Math.max(
+			0,
+			days.findIndex((day) => day.dateKey === selectedDate)
+		)
+	);
+	const day = $derived(days[index]);
+	const offTerm = $derived(
+		termStore.activeTerm &&
+			termRange &&
+			!isDateWithinTerm(termStore.activeTerm, new Date(day.dateKey))
+	);
+	const following = $derived(days[index + 1]);
+	const nextDay = $derived(days.slice(index + 1).find((value) => value.entries.length));
+	const { earlier, next, later, current, starts } = $derived(agendaParts(day, now));
+	const previous = $derived(day.entries[day.entries.indexOf(next) - 1]);
+	const done = $derived(!next && earlier.length > 0);
 
-	function close() {
-		goto('/map');
+	// Plans persist natural keys. Resolve current room ids only for visible classes.
+	const roomLookup = $derived.by(() => {
+		const ids = new Map<string, number>();
+		const termId = termStore.activeTermId;
+		let loading = false;
+		if (termId == null) return { ids, loading };
+		const courses = new Set(
+			[...day.entries, ...(nextDay?.entries ?? [])]
+				.filter((entry) => entry.roomCode)
+				.map((entry) => entry.courseCode)
+		);
+		for (const courseCode of courses) {
+			const query = getClassesByCourseCode({ termId, courseCode });
+			if (query.loading) loading = true;
+			const rows = query.current;
+			for (const row of rows ?? []) {
+				if (row.roomCode && row.roomId) ids.set(row.roomCode, row.roomId);
+			}
+		}
+		return { ids, loading };
+	});
+	const rooms = $derived(roomLookup.ids);
+	const nextRoom = $derived(next?.roomCode ? rooms.get(next.roomCode) : undefined);
+	const fromRoom = $derived(previous?.roomCode ? rooms.get(previous.roomCode) : undefined);
+	const destination = $derived(nextRoom ? getRoomById(nextRoom).current : undefined);
+
+	function openRoom(code: string) {
+		const id = rooms.get(code);
+		if (id) return goto(getRoomCanonicalPath({ id }));
+		searchInfo.updateQuery({ type: 'result', category: 'room', value: code });
+		return goto('/map');
 	}
 
-	function openRoom(roomCode: string) {
-		searchInfo.updateQuery({ type: 'result', category: 'room', value: roomCode });
-		close();
+	async function routeAnotherDay() {
+		const other =
+			nextDay ?? days.find((candidate) => candidate !== day && candidate.entries.length);
+		if (other) selectedDate = other.dateKey;
+		routing = true;
+		await tick();
+		picker?.scrollIntoView({
+			block: 'nearest',
+			behavior: reducedMotion.current ? 'instant' : 'smooth'
+		});
+		picker?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
 	}
-
-	$effect(() => {
-		if (!screenEl) return;
-		return trapFocus(screenEl, { onEscape: close });
-	});
 </script>
 
-<div
-	bind:this={screenEl}
-	class="today-screen pointer-events-auto z-150 flex min-h-0 min-w-0 flex-auto flex-col gap-3 self-stretch overflow-hidden"
-	role="dialog"
-	aria-modal="true"
-	aria-labelledby="today-screen-title"
-	in:fly={fullScreenReveal(reducedMotion.current)}
->
-	<header class="-ml-2 flex items-center gap-1">
-		<button
-			type="button"
-			class="today-back"
-			onclick={close}
-			aria-label="Back to map"
-			title="Back to map"
-		>
-			<ChevronLeft size={22} aria-hidden="true" />
-		</button>
-		<div class="min-w-0">
-			<h1 class="today-title m-0 text-[1.25rem]/[1.2] font-extrabold" id="today-screen-title">
-				Today
-			</h1>
-			<p class="today-date m-0 text-[0.8125rem] font-semibold">{todayLabel}</p>
-		</div>
-	</header>
-
-	{#if offTermNote}
-		<p class="today-note m-0 max-w-[52rem] text-[0.8125rem]" role="note">{offTermNote}</p>
+{#snippet row(entry: AgendaEntry, finished: boolean)}
+	{@const [start, end] = entry.timeLabel.split(' – ')}
+	<span class="schedule-time">{start}<span class="schedule-caption">{end}</span></span>
+	<span>
+		{classLabel(entry)}
+		{#if entry.courseTitle}<span class="sr-only">, {entry.courseTitle}</span>{/if}
+		<span class="schedule-caption">{locationLabel(entry)}</span>
+	</span>
+	{#if finished}
+		<CircleCheck size={18} class="text-ok" aria-label="Finished" />
+	{:else if entry.roomCode}
+		<ChevronRight size={20} class="text-(--schedule-muted)" aria-hidden="true" />
 	{/if}
+{/snippet}
 
-	<div class="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
-		{#if !hasPlan}
-			<div
-				class="today-empty-plan mx-0 my-auto flex flex-col items-center gap-2 px-4 py-8 text-center"
-			>
-				<CalendarDays size={32} aria-hidden="true" />
-				<h2 class="today-empty-plan__title m-0 text-[1rem] font-bold">Nothing planned yet</h2>
-				<p class="m-0 text-[0.875rem]">Add classes to see your day.</p>
-				<a href="/map/planner">Open the Planner</a>
-			</div>
-		{:else}
-			{#each days as day (day.dateKey)}
-				<section
-					class="flex max-w-[52rem] min-w-0 flex-col gap-1.5"
-					class:today-day--now={day.isToday}
-					class:today-day--weekend={day.isWeekend}
-					aria-label="{day.title}, {day.dateLabel}"
-				>
-					<h2
-						class="today-day__heading m-0 flex items-baseline gap-2 px-0 py-1 text-[0.9375rem] font-bold"
-					>
-						<span class="today-day__title">{day.title}</span>
-						<span class="today-day__date text-[0.8125rem] font-medium">{day.dateLabel}</span>
-					</h2>
-					{#if day.entries.length === 0}
-						<p class="today-day__empty m-0 rounded-[0.625rem] px-3 py-2 text-[0.8125rem]">
-							{day.emptyLabel}
-						</p>
+{#snippet group(heading: string, groupDay: AgendaDay, entries: AgendaEntry[], finished = false)}
+	<section aria-label={heading}>
+		<h2 class="mb-2 font-semibold">{heading}</h2>
+		<ul class="flex flex-col gap-2">
+			{#each entries as entry (entry)}
+				<li class="schedule-card" class:finished title={entry.courseTitle ?? undefined}>
+					{#if entry.roomCode}
+						{@const code = entry.roomCode}
+						<button class="schedule-row" type="button" onclick={() => openRoom(code)}>
+							{@render row(entry, finished)}
+						</button>
 					{:else}
-						<ul class="m-0 flex list-none flex-col gap-1.5 p-0">
-							{#each day.entries as entry, i (entry.courseCode + entry.section + entry.type + entry.startMin)}
-								<li
-									class="today-entry grid grid-cols-[10rem_minmax(0,1fr)_auto] items-center gap-2 rounded-[0.625rem] px-3 py-2 [@media(max-width:48rem)]:grid-cols-[minmax(0,1fr)_auto]"
-								>
-									<span
-										class="today-entry__time text-[0.8125rem] font-bold tabular-nums [@media(max-width:48rem)]:col-span-full"
-										>{entry.timeLabel}</span
-									>
-									<span class="flex min-w-0 flex-col">
-										<span class="today-entry__course text-[0.875rem] font-bold">
-											{entry.courseCode}
-											<span class="today-entry__type text-[0.75rem] font-semibold"
-												>{entry.type}</span
-											>
-											<span class="today-entry__section text-[0.75rem] font-semibold"
-												>{entry.section}</span
-											>
-										</span>
-										{#if entry.courseTitle}
-											<span class="today-entry__course-title text-[0.75rem] wrap-anywhere"
-												>{entry.courseTitle}</span
-											>
-										{/if}
-									</span>
-									{#if entry.roomCode}
-										{@const roomCode = entry.roomCode}
-										<button
-											type="button"
-											class="today-entry__room"
-											onclick={() => openRoom(roomCode)}
-											title="Open {roomCode} on the map"
+						<div class="schedule-row">{@render row(entry, finished)}</div>
+					{/if}
+					<WalkNote previous={groupDay.entries[groupDay.entries.indexOf(entry) - 1]} {entry} />
+				</li>
+			{/each}
+		</ul>
+	</section>
+{/snippet}
+
+<div class="student-schedule today-screen" in:fly={fullScreenReveal(reducedMotion.current)}>
+	<div class="agenda pointer-events-auto overflow-y-auto">
+		<div class="mx-auto flex max-w-[37rem] flex-col gap-4">
+			<header class="flex items-center justify-between gap-2">
+				<div>
+					<h1 class="text-[1.75rem]/9 font-bold">{day.title}</h1>
+					<p class="schedule-caption">{weekdayLabel(day)}, {dayLabel(day)}</p>
+				</div>
+				{#if hasPlan && (next || nextDay) && !done && !routing}
+					<button
+						type="button"
+						class="schedule-action shrink-0"
+						onclick={() => (next ? (routing = true) : routeAnotherDay())}
+					>
+						{next ? 'Route my day' : 'Route another day'}
+					</button>
+				{/if}
+			</header>
+
+			{#if termStore.activeTermId == null && waitingForTerm}
+				<section class="schedule-card flex flex-col gap-4 p-5" role="status">
+					<p class="font-semibold">Loading your schedule…</p>
+					<div class="h-5 w-2/3 rounded-lg bg-(--schedule-soft)" aria-hidden="true"></div>
+					<div class="h-5 w-1/2 rounded-lg bg-(--schedule-soft)" aria-hidden="true"></div>
+				</section>
+			{:else if termStore.activeTermId == null && !termStore.loaded}
+				<ScheduleMessage
+					illustration="offline"
+					heading="Couldn’t load your schedule"
+					description="Check your connection and try again."
+				>
+					{#snippet action()}
+						<button
+							type="button"
+							class="schedule-action schedule-primary"
+							onclick={() => window.location.reload()}>Try again</button
+						>
+					{/snippet}
+				</ScheduleMessage>
+			{:else if !hasPlan}
+				{#if offTerm}<p role="note" class="schedule-caption">{day.emptyLabel}</p>{/if}
+				<ScheduleMessage
+					illustration="no-classes"
+					heading="Nothing planned yet"
+					description="Add a class to your plan to see your daily schedule here."
+				>
+					{#snippet action()}
+						<a class="schedule-action schedule-primary" href="/map/planner">
+							<Plus size={18} aria-hidden="true" /> Add a class
+						</a>
+					{/snippet}
+				</ScheduleMessage>
+			{:else}
+				<div class="week" role="group" aria-label="Choose a day" bind:this={picker}>
+					{#each days as candidate (candidate.dateKey)}
+						<button
+							type="button"
+							aria-label="{weekdayLabel(candidate)}, {dayLabel(candidate)}"
+							aria-pressed={day === candidate}
+							aria-current={candidate.isToday ? 'date' : undefined}
+							onclick={() => (selectedDate = candidate.isToday ? null : candidate.dateKey)}
+						>
+							<span class="block text-xs">{weekdayLabel(candidate).slice(0, 3)}</span>
+							<span class="font-semibold">{Number(candidate.dateKey.slice(-2))}</span>
+						</button>
+					{/each}
+				</div>
+				{#if routing}
+					<section class="schedule-card p-4">
+						<div class="flex items-center justify-between">
+							<h2 class="text-xl font-semibold">Class route</h2>
+							<button type="button" class="schedule-action" onclick={() => (routing = false)}
+								>Done</button
+							>
+						</div>
+						{#if day.entries.length}<p class="schedule-caption mt-1">
+								Choose a stop for walking directions.
+							</p>{/if}
+						<ol>
+							{#each day.entries as entry, i (entry)}
+								{@const href = directionsTo(entry, day.entries[i - 1], rooms)}
+								<li class="mt-3 flex items-center justify-between gap-2">
+									<div>
+										<p class="font-semibold">{i + 1}. {classLabel(entry)}</p>
+										{#if entry.courseTitle}<p class="schedule-caption">{entry.courseTitle}</p>{/if}
+										<p class="schedule-caption">{entry.timeLabel} · {locationLabel(entry)}</p>
+									</div>
+									{#if href}
+										<a
+											class="schedule-action shrink-0"
+											{href}
+											aria-label="Directions to {entry.roomCode}"
+											><span class="schedule-direction"></span>Go</a
 										>
-											<MapPin size={14} aria-hidden="true" />
-											{roomCode}
-										</button>
 									{:else}
-										<span class="today-entry__room today-entry__room--tba">
-											{noRoomNeededLabel(entry.type) ?? 'Room TBA'}
-										</span>
-									{/if}
-									{#if i > 0 && day.entries[i - 1].roomCode && entry.roomCode}
-										{@const prev = day.entries[i - 1]}
-										<svelte:boundary>
-											{#snippet pending()}{/snippet}
-											{#snippet failed()}{/snippet}
-											{@const from = prev.roomCode ?? ''}
-											{@const walk = (await getRoomWalkMinutes([from, entry.roomCode]))[
-												`${from}|${entry.roomCode}`
-											]}
-											{#if walk}
-												<p class="today-entry__leave col-span-full m-0 text-[0.75rem]">
-													{leaveByNote(prev.endMin, entry.startMin, walk, from)}
-												</p>
-											{/if}
-										</svelte:boundary>
+										<span class="schedule-caption"
+											>{entry.roomCode && roomLookup.loading
+												? 'Finding room…'
+												: 'No route available'}</span
+										>
 									{/if}
 								</li>
+							{:else}
+								<li class="pt-3">{day.emptyLabel}</li>
 							{/each}
-						</ul>
-					{/if}
-				</section>
-			{/each}
-		{/if}
+						</ol>
+					</section>
+				{:else if next}
+					{@const directions = directionsTo(next, previous, rooms)}
+					<section class="schedule-card spotlight flex flex-col gap-3 p-4" aria-label="Next class">
+						<div>
+							<p class="text-sm font-semibold text-(--schedule-brand)">
+								{current ? 'Current class' : day.isToday ? 'Next class' : 'First class'} &nbsp; · &nbsp;
+								{starts}
+							</p>
+							<h2 class="text-2xl font-bold">{classLabel(next)}</h2>
+							{#if next.courseTitle}<p class="text-(--schedule-muted)">{next.courseTitle}</p>{/if}
+						</div>
+						<div class="flex flex-col gap-1">
+							<p class="flex items-center gap-2">
+								<Clock
+									size={20}
+									class="text-(--schedule-muted)"
+									aria-hidden="true"
+								/>{next.timeLabel}
+							</p>
+							{#if next.roomCode}
+								{@const code = next.roomCode}
+								<button
+									type="button"
+									class="flex items-center gap-2 text-left hover:underline"
+									onclick={() => openRoom(code)}
+								>
+									<MapPin size={20} class="shrink-0 text-(--schedule-muted)" aria-hidden="true" />
+									{code}{destination?.buildingName ? ', ' + destination.buildingName : ''}
+								</button>
+							{:else}
+								<p class="text-(--schedule-muted)">{locationLabel(next)}</p>
+							{/if}
+						</div>
+						{#if !current}<WalkNote {previous} entry={next} prominent />{/if}
+						{#if directions && destination?.lat != null && destination.lon != null}
+							<a class="schedule-action schedule-primary" href={directions}>
+								<span class="schedule-direction"></span>Directions
+							</a>
+						{/if}
+					</section>
+				{:else if done}
+					<section class="schedule-card flex items-center gap-3 p-4">
+						<span class="done grid size-12 place-items-center rounded-2xl text-ok">
+							<CircleCheck size={24} aria-hidden="true" />
+						</span>
+						<div>
+							<h2 class="text-xl font-semibold">Done for today</h2>
+							<p class="schedule-caption">
+								{earlier.length} of {earlier.length}
+								{earlier.length === 1 ? 'class' : 'classes'} finished
+							</p>
+						</div>
+					</section>
+				{:else}
+					<ScheduleMessage
+						illustration="free-day"
+						heading={day.isToday ? 'No classes today' : 'No classes this day'}
+						description={offTerm
+							? day.emptyLabel
+							: nextDay
+								? 'Your next class is ' +
+									(nextDay.title === 'Tomorrow' ? 'tomorrow' : 'on ' + nextDay.title) +
+									' at ' +
+									nextDay.entries[0].timeLabel.split(' – ')[0] +
+									'.'
+								: 'Check your plan for the rest of your schedule.'}
+					>
+						{#snippet action()}
+							<a class="schedule-action w-full" href="/map/planner">
+								<CalendarDays size={18} aria-hidden="true" /> View my plan
+							</a>
+						{/snippet}
+					</ScheduleMessage>
+				{/if}
+			{/if}
+
+			<div class="grid grid-cols-2 gap-2">
+				<a class="schedule-action" href="/map/final-exams">Final exams</a>
+				<a class="schedule-action" href="/map/calendar">Academic calendar</a>
+			</div>
+			{#if hasPlan && !routing}
+				{#if later.length}
+					{@render group(day.isToday ? 'Later today' : 'Later that day', day, later)}
+				{/if}
+				{#if earlier.length}
+					{@render group('Earlier today', day, earlier, true)}
+				{/if}
+				{#if following && !following.entries.length && nextDay}
+					<section>
+						<h2 class="mb-2 font-semibold">{following.title}, {dayLabel(following)}</h2>
+						<p class="schedule-card p-4 text-(--schedule-muted)">{following.emptyLabel}</p>
+					</section>
+				{/if}
+				{#if nextDay}
+					{@render group(nextDay.title + ', ' + dayLabel(nextDay), nextDay, nextDay.entries)}
+				{/if}
+				{#if day.entries.length && days.some((other) => other !== day && other.entries.length)}
+					<button class="schedule-action" type="button" onclick={routeAnotherDay}
+						>Route another day</button
+					>
+				{/if}
+			{/if}
+		</div>
 	</div>
+	{#if wide.current}
+		<TodayMap {destination} {fromRoom} />
+	{/if}
 </div>
 
 <style>
-	/* padding stays here: Entry.svelte overrides padding-bottom via :global(.today-screen). */
 	.today-screen {
-		padding: 1rem 1.25rem calc(1rem + env(safe-area-inset-bottom, 0px));
-		background: var(--theme-surface, hsl(0, 0%, 98%));
+		pointer-events: none;
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		overflow: hidden;
 	}
-
-	/* all: unset would override any utility on these elements, so their rules stay whole. */
-	.today-back {
-		all: unset;
-		box-sizing: border-box;
-		display: inline-flex;
-		flex: 0 0 auto;
-		align-items: center;
-		justify-content: center;
-		width: 2.75rem;
-		height: 2.75rem;
-		border-radius: 999px;
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-		cursor: pointer;
+	.agenda {
+		background: var(--schedule-bg);
+		padding: 1rem 1.25rem;
 	}
-
-	.today-back:hover {
-		background: var(--theme-accent-soft, hsl(5, 30%, 94%));
-	}
-
-	.today-back:focus-visible {
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
-	}
-
-	.today-title {
-		color: var(--theme-text, hsl(0, 0%, 12%));
-	}
-
-	.today-date {
-		color: var(--theme-text-2, hsl(0, 0%, 40%));
-	}
-
-	.today-note {
-		color: var(--theme-text-2, hsl(0, 0%, 40%));
-	}
-
-	.today-empty-plan {
-		color: var(--theme-text-2, hsl(0, 0%, 45%));
-	}
-
-	.today-empty-plan__title {
-		color: var(--theme-text, hsl(0, 0%, 15%));
-	}
-
-	.today-empty-plan p {
-		color: var(--theme-text-2, hsl(0, 0%, 35%));
-	}
-
-	.today-empty-plan a {
-		all: unset;
-		box-sizing: border-box;
-		display: inline-flex;
-		align-items: center;
-		min-height: 2.75rem;
-		margin-top: 0.25rem;
-		padding: 0 1.125rem;
-		border-radius: 999px;
-		background: var(--theme-accent-fill, hsl(5, 53%, 32%));
-		color: #fff;
-		font-size: 0.875rem;
-		font-weight: 700;
-		cursor: pointer;
-	}
-
-	.today-empty-plan a:hover {
-		background: var(--theme-accent-fill, hsl(5, 53%, 38%));
-	}
-
-	.today-empty-plan a:focus-visible {
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
-		outline-offset: 2px;
-	}
-
-	.today-day__heading {
-		color: var(--theme-text, hsl(0, 0%, 20%));
-	}
-
-	.today-day--now .today-day__title {
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-	}
-
-	.today-day__date {
-		color: var(--theme-text-2, hsl(0, 0%, 45%));
-	}
-
-	.today-day__empty {
-		border: 1px dashed var(--theme-border, hsl(0, 0%, 82%));
-		color: var(--theme-text-2, hsl(0, 0%, 45%));
-	}
-
-	.today-day--weekend .today-day__heading {
-		color: var(--theme-text-2, hsl(0, 0%, 45%));
-	}
-
-	.today-day--weekend .today-day__empty {
-		background: var(--theme-surface-2, hsl(0, 0%, 95%));
-		border-style: solid;
-		border-color: var(--theme-border, hsl(0, 0%, 88%));
-	}
-
-	.today-entry {
-		border: 1px solid var(--theme-border, hsl(0, 0%, 90%));
-		background: var(--theme-surface, white);
-	}
-
-	.today-entry__time {
-		color: var(--theme-text, hsl(0, 0%, 25%));
-	}
-
-	.today-entry__course {
-		color: var(--theme-text, hsl(0, 0%, 15%));
-	}
-
-	.today-entry__type,
-	.today-entry__section {
-		color: var(--theme-text-2, hsl(0, 0%, 42%));
-	}
-
-	.today-entry__course-title {
-		color: var(--theme-text-2, hsl(0, 0%, 42%));
-	}
-
-	.today-entry__leave {
-		color: var(--theme-text-2, hsl(0, 0%, 35%));
-	}
-
-	.today-entry__room {
-		all: unset;
-		box-sizing: border-box;
-		display: inline-flex;
-		align-items: center;
+	.week {
+		display: grid;
+		grid-template-columns: repeat(7, minmax(0, 1fr));
 		gap: 0.25rem;
-		justify-self: end;
-		min-height: 2rem;
-		padding: 0.25rem 0.625rem;
-		border: 1px solid var(--theme-accent-border, hsl(5, 53%, 82%));
-		border-radius: 999px;
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-		font-size: 0.75rem;
-		font-weight: 700;
-		cursor: pointer;
+		margin-top: -0.5rem;
 	}
-
-	.today-entry__room:hover,
-	.today-entry__room:focus-visible {
-		background: var(--theme-accent-soft, hsl(5, 53%, 96%));
+	.week button {
+		border-radius: 0.75rem;
+		padding-block: 0.25rem;
 	}
-
-	.today-entry__room:focus-visible {
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
-		outline-offset: 1px;
+	.week button:hover {
+		background: var(--schedule-soft);
 	}
-
-	.today-entry__room--tba {
-		border-color: var(--theme-border, hsl(0, 0%, 85%));
-		color: var(--theme-text-2, hsl(0, 0%, 45%));
-		cursor: default;
+	.week button[aria-pressed='true'] {
+		background: var(--schedule-fill);
+		color: white;
 	}
-
-	.today-entry__room--tba:hover {
-		background: transparent;
+	.agenda .spotlight {
+		border-radius: 1.5rem;
 	}
-
-	@media (max-width: 48rem) {
+	.done {
+		background: var(--theme-green-soft, #effaf3);
+	}
+	.finished {
+		color: var(--schedule-muted);
+	}
+	@media (max-width: 22rem) {
+		.agenda {
+			padding-inline: 1rem;
+		}
+	}
+	@media (min-width: 48rem) {
 		.today-screen {
-			padding: 0.75rem 0.75rem calc(0.75rem + env(safe-area-inset-bottom, 0px));
+			--gutter: clamp(1.5rem, 3.33vw, 3rem);
+			--gap: clamp(1.5rem, 2.22vw, 2rem);
+			grid-template-columns: minmax(0, 45.1fr) minmax(0, 54.9fr);
+			padding: 0 var(--gutter);
+			gap: var(--gap);
+		}
+		.agenda {
+			position: relative;
+			margin-inline: calc(-1 * var(--gutter)) calc(-0.5 * var(--gap));
+			padding: 1rem calc(0.5 * var(--gap)) 1rem var(--gutter);
+			z-index: 1;
+			scrollbar-width: thin;
+		}
+	}
+	@media (48rem <= width < 64rem) {
+		.today-screen {
+			--gutter: 1.5rem;
+			grid-template-columns: minmax(0, 49.1fr) minmax(0, 50.9fr);
 		}
 	}
 </style>

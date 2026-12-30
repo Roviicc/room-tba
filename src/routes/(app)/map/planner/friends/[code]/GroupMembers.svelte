@@ -1,129 +1,106 @@
 <script lang="ts">
-	import Check from '@lucide/svelte/icons/check';
-	import Plus from '@lucide/svelte/icons/plus';
 	import type { GroupMemberView } from '#lib/utils/planner/group-view.js';
+	import LineIcon from '#lib/components/map-chrome/LineIcon.svelte';
 
 	type Props = {
 		members: GroupMemberView[];
 		hidden: Set<number>;
 		onToggle: (id: number, on: boolean) => void;
-		onInvite: () => void;
 		onMore: () => void;
-		soloInvite: boolean;
 	};
-	const { members, hidden, onToggle, onInvite, onMore, soloInvite }: Props = $props();
-
-	const DAY_MS = 24 * 60 * 60 * 1000;
+	const { members, hidden, onToggle, onMore }: Props = $props();
 	const recent = (m: GroupMemberView) =>
-		!!m.changedAt && Date.now() - new Date(m.changedAt).getTime() < DAY_MS;
-	const SHOWN = 5;
-	const collapsed = $derived(members.length > 7);
-	const strip = $derived(collapsed ? members.slice(0, SHOWN) : members);
-	const initial = (name: string) => [...name.trim()][0]?.toUpperCase() ?? '?';
-	const short = (name: string) => (name.length > 12 ? `${name.slice(0, 11)}…` : name);
+		!!m.changedAt && Date.now() - new Date(m.changedAt).getTime() < 86400000;
+	const visible = $derived(members.length > 3 ? members.slice(0, 2) : members);
 </script>
 
-<ul
-	class="m-0 flex min-h-13 [scrollbar-width:none] list-none items-center gap-2 overflow-x-auto px-3 py-0"
-	aria-label="People in this group"
->
-	{#each strip as member (member.id)}
-		{@const on = !hidden.has(member.id)}
+<ul aria-label="People in this group">
+	{#each visible as member (member.id)}
 		<li>
-			<label class="chip" data-on={on}>
+			<label title={member.name}>
 				<input
 					type="checkbox"
 					class="sr-only"
-					checked={on}
-					onchange={(e) => onToggle(member.id, e.currentTarget.checked)}
+					checked={!hidden.has(member.id)}
+					onchange={(event) => onToggle(member.id, event.currentTarget.checked)}
 					aria-label={member.name}
 				/>
-				<span
-					class="chip__pill flex h-9 items-center gap-1.5 rounded-full py-0 pr-2.5 pl-1 text-[0.875rem] whitespace-nowrap"
+				<span class="mark"
+					>{#if !hidden.has(member.id)}<LineIcon name="Check" size={16} />{/if}</span
 				>
-					<span
-						class="chip__initial grid h-7 w-7 place-items-center rounded-full text-[0.8125rem] font-semibold"
-						aria-hidden="true">{initial(member.name)}</span
-					>
-					<span class="chip__name">{short(member.name)}</span>
-					{#if on}<Check size={14} aria-hidden="true" />{/if}
-					{#if recent(member)}
-						<span
-							class="chip__dot h-2 w-2 rounded-full"
-							role="img"
-							aria-label="Changed their schedule recently"
-						></span>
-					{/if}
-				</span>
+				<span class="truncate">{member.name}</span>
+				{#if recent(member)}<span
+						class="dot"
+						role="img"
+						aria-label="Changed their schedule recently"
+					></span>{/if}
 			</label>
 		</li>
 	{/each}
-	{#if collapsed}
+	{#if visible.length < members.length}
 		<li>
-			<button type="button" class="chip" onclick={onMore}>
-				<span
-					class="chip__pill flex h-9 items-center gap-1.5 rounded-full px-2.5 py-0 text-[0.875rem] whitespace-nowrap"
-				>
-					<span class="chip__name">+{members.length - SHOWN}</span>
-				</span>
-				<span class="sr-only">Show all {members.length} people</span>
-			</button>
+			<button type="button" onclick={onMore} aria-label="Show all {members.length} people"
+				>+{members.length - visible.length} more</button
+			>
 		</li>
 	{/if}
-	<li>
-		<button type="button" class={['chip', soloInvite && 'chip--primary']} onclick={onInvite}>
-			<span
-				class={[
-					'chip__pill flex h-9 items-center gap-1.5 rounded-full px-2.5 py-0 text-[0.875rem] whitespace-nowrap',
-					soloInvite && 'font-semibold'
-				]}
-			>
-				<Plus size={16} aria-hidden="true" />
-				<span class="chip__name">Invite</span>
-			</span>
-		</button>
-	</li>
 </ul>
 
 <style>
-	.chip {
-		all: unset;
-		box-sizing: border-box;
+	ul {
+		display: flex;
+		gap: 8px;
+	}
+	li {
+		flex: 1;
+		min-width: 0;
+	}
+	label,
+	button {
 		display: flex;
 		align-items: center;
-		min-height: 2.75rem;
-		cursor: pointer;
+		justify-content: center;
+		gap: 6px;
+		min-height: 32px;
+		width: 100%;
+		padding: 4px 8px;
+		background: var(--group-surface);
+		border-radius: 16px;
+		font-size: 1rem;
+		position: relative;
 	}
-
-	.chip__pill {
-		border: 1px solid var(--color-border-input);
-		background: var(--color-elevated);
-		color: var(--color-ink);
+	button {
+		font-size: 0.875rem;
+		font-weight: 600;
 	}
-
-	.chip[data-on='false'] .chip__pill {
+	label:has(:focus-visible) {
+		outline: 2px solid var(--theme-blue-text, #1159bd);
+		outline-offset: 1px;
+	}
+	label:has(input:not(:checked)) {
 		background: transparent;
-		color: var(--color-muted);
 	}
-
-	.chip__dot {
-		background: var(--theme-accent-fill, #7b1113);
+	.mark {
+		display: grid;
+		place-items: center;
+		flex: 0 0 24px;
+		height: 24px;
+		border: 1px solid var(--group-field);
+		border-radius: 6px;
+		color: white;
+		background: var(--group-surface);
 	}
-
-	.chip__initial {
-		background: var(--color-border);
+	input:checked + .mark {
+		background: var(--group-fill);
+		border-color: transparent;
 	}
-
-	.chip:has(:focus-visible),
-	.chip:focus-visible {
-		outline: 2px solid var(--color-ink);
-		outline-offset: 2px;
-		border-radius: 999px;
-	}
-
-	.chip--primary .chip__pill {
-		border-color: var(--theme-accent-fill, #7b1113);
-		background: var(--theme-accent-fill, #7b1113);
-		color: #fff;
+	.dot {
+		width: 7px;
+		height: 7px;
+		background: var(--group-brand);
+		border-radius: 50%;
+		position: absolute;
+		right: 4px;
+		top: 1px;
 	}
 </style>
