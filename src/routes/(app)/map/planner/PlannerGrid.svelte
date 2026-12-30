@@ -151,6 +151,7 @@
 	});
 
 	let selectedKey = $state<string | null>(null);
+	let detailTrigger: HTMLButtonElement | null = null;
 
 	// --- Drag to switch section (#506) -------------------------------------
 	type Drag = { courseCode: string; fromSection: string; fromKey: string };
@@ -248,7 +249,8 @@
 	}
 
 	function beginDrag(block: GridBlock, el: HTMLElement, e: PointerEvent) {
-		escapeActions.pushAction(() => cleanup(true));
+		el.focus({ preventScroll: true });
+		escapeActions.pushAction(() => cancelDrag(true));
 		drag = {
 			courseCode: block.courseCode,
 			fromSection: block.section,
@@ -271,6 +273,12 @@
 
 	function preventTouchScroll(e: TouchEvent) {
 		e.preventDefault();
+	}
+
+	function cancelDrag(fromStack = false) {
+		const trigger = pending?.el;
+		cleanup(fromStack);
+		trigger?.focus({ preventScroll: true });
 	}
 
 	function cleanup(fromEscape = false) {
@@ -352,30 +360,49 @@
 		cleanup();
 	}
 
-	function onBlockClick(block: GridBlock) {
-		if (suppressClick) {
+	function closeDetails() {
+		selectedKey = null;
+		detailTrigger?.focus({ preventScroll: true });
+		detailTrigger = null;
+	}
+
+	function onBlockClick(
+		block: GridBlock,
+		event: MouseEvent & { currentTarget: HTMLButtonElement }
+	) {
+		// A cancelled drag can generate a trailing click. Keep keyboard activation working.
+		if (suppressClick && event.detail > 0) {
 			suppressClick = false;
 			return;
 		}
-		selectedKey = selectedKey === block.key ? null : block.key;
+		if (selectedKey === block.key) {
+			closeDetails();
+			return;
+		}
+		selectedKey = block.key;
+		detailTrigger = event.currentTarget;
+		// A pointer click does not always move browser focus to the button.
+		detailTrigger.focus({ preventScroll: true });
 	}
 
 	const hour12 = (hour: number) => ((hour + 11) % 12) + 1;
 	const selected = $derived(
 		selectedKey ? blocksByDay.flat().find((block) => block.key === selectedKey) : null
 	);
+	// Capture before the planner's native Escape listener and Svelte's delegated events.
 	function handleKey(event: KeyboardEvent) {
-		if (event.key !== 'Escape' || (!selected && !drag)) return;
+		if (event.key !== 'Escape' || event.defaultPrevented || (!drag && !selected)) return;
+		event.preventDefault();
 		event.stopPropagation();
-		selectedKey = null;
-		if (drag) cleanup();
+		if (drag) cancelDrag();
+		else closeDetails();
 	}
 
 	const topPct = (min: number) => ((min - START_HOUR * 60) / TOTAL_MIN) * 100;
 	const heightPct = (startMin: number, endMin: number) => ((endMin - startMin) / TOTAL_MIN) * 100;
 </script>
 
-<div class="week-grid" role="group" aria-label="Week timetable">
+<div class="week-grid" role="group" aria-label="Week timetable" onkeydowncapture={handleKey}>
 	<div class="days" role="group" aria-label="Visible days">
 		{#each DAY_NAMES as day, i (day)}
 			{@const count = blocksByDay[i].length}
@@ -449,8 +476,7 @@
 									title="{block.courseCode} {block.type} {block.section}{block.roomCode
 										? ` in ${block.roomCode}`
 										: ''}, drag to switch section"
-									onclick={() => onBlockClick(block)}
-									onkeydown={handleKey}
+									onclick={(event) => onBlockClick(block, event)}
 									onpointerdown={(e) => onBlockPointerDown(e, block)}
 									onpointermove={onBlockPointerMove}
 									onpointerup={onBlockPointerUp}
@@ -492,11 +518,8 @@
 	{#if selected}
 		{@const block = selected}
 		<div class="class-details" role="group" aria-label="Class details">
-			<button
-				class="close"
-				type="button"
-				aria-label="Close class details"
-				onclick={() => (selectedKey = null)}><LineIcon name="Close" size={18} /></button
+			<button class="close" type="button" aria-label="Close class details" onclick={closeDetails}
+				><LineIcon name="Close" size={18} /></button
 			>
 			<strong>{block.courseCode} {formatSectionType(block.type)} {block.section}</strong>
 			{#if block.conflicted}<span class="conflict">Conflict</span>{/if}

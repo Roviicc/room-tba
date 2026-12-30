@@ -210,7 +210,7 @@
 	function useSchedule(groups: ClassOfferingGroup[]) {
 		for (const group of groups) swapSection(group.courseCode, group.sections);
 		finder.close();
-		view = 'week';
+		searching = false;
 		toastStore.show('Schedule applied', 'success');
 	}
 
@@ -317,10 +317,35 @@
 
 	const populated = $derived(!!plan?.sections.length);
 	const changesUntil = $derived(changeOfMatriculationLabel(termStore.activeTermId));
-	let view = $derived.by((): 'week' | 'list' | 'search' => {
-		void plan?.id;
+	type PlanView = 'week' | 'list';
+	const viewKey = $derived(plan ? 'room-tba:planner-view:' + plan.termId + ':' + plan.id : null);
+	let planView = $derived.by((): PlanView => {
+		if (viewKey && typeof window !== 'undefined') {
+			try {
+				if (sessionStorage.getItem(viewKey) === 'list') return 'list';
+			} catch {
+				// Storage may be unavailable in an embedded or private window.
+			}
+		}
 		return 'week';
 	});
+	// Search belongs to the open plan, never to the saved Week/List preference.
+	let searching = $derived.by(() => {
+		void viewKey;
+		return false;
+	});
+	const view = $derived(searching ? 'search' : planView);
+
+	function selectView(next: PlanView) {
+		planView = next;
+		if (!viewKey) return;
+		try {
+			sessionStorage.setItem(viewKey, next);
+		} catch {
+			// The in-memory choice still works for this visit.
+		}
+	}
+
 	let plansMenu: HTMLDetailsElement;
 	let actionsMenu: HTMLDetailsElement;
 	let finder: HTMLDialogElement;
@@ -337,13 +362,13 @@
 	}
 
 	async function openSearch() {
-		view = 'search';
+		searching = true;
 		await tick();
 		screenEl?.querySelector<HTMLInputElement>('#planner-course-search')?.focus();
 	}
 
 	function backToPlan() {
-		view = 'week';
+		searching = false;
 		tick().then(() => screenEl?.querySelector<HTMLButtonElement>('.add-class')?.focus());
 	}
 
@@ -593,10 +618,10 @@
 		{/if}
 		{#if populated && view !== 'search'}
 			<div role="group" aria-label="Plan view" class="views">
-				<button type="button" aria-pressed={view === 'week'} onclick={() => (view = 'week')}
+				<button type="button" aria-pressed={view === 'week'} onclick={() => selectView('week')}
 					>Week</button
 				>
-				<button type="button" aria-pressed={view === 'list'} onclick={() => (view = 'list')}
+				<button type="button" aria-pressed={view === 'list'} onclick={() => selectView('list')}
 					>List</button
 				>
 			</div>
@@ -666,8 +691,8 @@
 						onfind={() => finder.showModal()}
 						onback={backToPlan}
 						onsearch={(active) => {
-							if (active) view = 'search';
-							else if (!populated) view = 'week';
+							if (active) searching = true;
+							else if (!populated) searching = false;
 						}}
 					/>
 				{/key}
@@ -682,11 +707,13 @@
 			</div>
 		{:else}
 			<div class="grid-area">
-				<svelte:boundary>
-					{#snippet pending()}{@render grid([], [])}{/snippet}
-					{@const classes = await courseClasses}
-					{@render grid(classes.rows, classes.resolvedCourses)}
-				</svelte:boundary>
+				{#key plan?.id}
+					<svelte:boundary>
+						{#snippet pending()}{@render grid([], [])}{/snippet}
+						{@const classes = await courseClasses}
+						{@render grid(classes.rows, classes.resolvedCourses)}
+					</svelte:boundary>
+				{/key}
 			</div>
 			{#if view !== 'search'}
 				<section class="side" aria-label="Plan details">
@@ -855,11 +882,11 @@
 				<div class="week-info">
 					{@render legend()}
 					{#if conflictPairs.length}
-						<button class="badge" type="button" onclick={() => (view = 'list')}
+						<button class="badge" type="button" onclick={() => selectView('list')}
 							>View {conflictPairs.length} conflict{conflictPairs.length === 1 ? '' : 's'}</button
 						>
 					{:else if unscheduled.length || staleSections.length || noRoomNeeded.length}
-						<button class="badge" type="button" onclick={() => (view = 'list')}
+						<button class="badge" type="button" onclick={() => selectView('list')}
 							>Review classes</button
 						>
 					{/if}

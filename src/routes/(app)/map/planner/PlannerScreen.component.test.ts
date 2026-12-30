@@ -1,12 +1,15 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { goto } from '$app/navigation';
+import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 import PlannerScreen from './PlannerScreen.svelte';
 import { getClassesByCourseCode } from '#lib/functions/classes.remote.js';
 import PlannerStore from '#lib/stores/new/data/PlannerStore.svelte.js';
 import TermStore from '#lib/stores/new/data/TermStore.svelte.js';
+import EscapeActions from '#lib/stores/new/ui/EscapeActionStack.svelte.js';
 import ToastStore from '#lib/stores/new/ui/ToastStore.svelte.js';
 import type { ClassMapValue } from '#lib/utils/types.d.ts';
 
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/functions/terms.remote.js', () => ({ getTerms: vi.fn() }));
 vi.mock('#lib/functions/classes.remote.js', () => ({
 	getClassesByCourseCode: vi.fn(async () => [])
@@ -18,12 +21,13 @@ vi.mock('#lib/utils/context.js', () => ({
 	getTermStore: () => termStore,
 	getToast: () => toastStore,
 	getSearchInfo: () => ({}),
-	getEscapeActions: () => ({})
+	getEscapeActions: () => escapeActions
 }));
 
 const termStore = new TermStore();
 termStore.init = async () => {};
 const plannerStore = new PlannerStore(() => termStore.activeTermId);
+const escapeActions = new EscapeActions();
 const toastStore = new ToastStore();
 const originalConfirm = window.confirm;
 
@@ -44,6 +48,8 @@ const row = (overrides: Partial<ClassMapValue>): ClassMapValue => ({
 describe('PlannerScreen', () => {
 	beforeEach(() => {
 		localStorage.clear();
+		sessionStorage.clear();
+		vi.mocked(goto).mockClear();
 		termStore.activeTermId = 1252;
 		plannerStore.plans = [];
 		plannerStore.activePlanIdByTerm = {};
@@ -129,6 +135,114 @@ describe('PlannerScreen', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'List' }));
 		expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
 		expect(plannerStore.activePlan?.sections).toHaveLength(2);
+	});
+
+	test.each(['lecture', 'Close class details', 'Remove'])(
+		'Escape on %s closes just the details and restores the exact meeting',
+		async (target) => {
+			const rows = [row({})];
+			vi.mocked(getClassesByCourseCode).mockImplementationOnce((async () => rows) as never);
+			plannerStore.addOffering(rows);
+			render(PlannerScreen);
+			const day = await screen.findByRole('button', { name: 'Wed, 1 class' });
+			await fireEvent.click(day);
+			const lecture = document.querySelectorAll<HTMLButtonElement>('.planner-block__label')[1];
+			lecture.focus();
+			await fireEvent.click(lecture, { detail: target === 'lecture' ? 0 : 1 });
+			const card = screen.getByRole('group', { name: 'Class details' });
+			const focused =
+				target === 'lecture' ? lecture : within(card).getByRole('button', { name: target });
+			focused.focus();
+			const escapePress = new KeyboardEvent('keydown', {
+				key: 'Escape',
+				bubbles: true,
+				cancelable: true
+			});
+			await fireEvent(focused, escapePress);
+			expect(escapePress.defaultPrevented).toBe(true);
+			expect(screen.queryByRole('group', { name: 'Class details' })).toBeNull();
+			expect(lecture).toHaveFocus();
+			expect(day).toHaveAttribute('aria-pressed', 'true');
+			expect(plannerStore.activePlan?.sections).toHaveLength(1);
+			expect(goto).not.toHaveBeenCalled();
+		}
+	);
+
+	test('Escape cancels a drag without navigating, swapping sections or opening details', async () => {
+		const rows = [row({})];
+		vi.mocked(getClassesByCourseCode).mockImplementationOnce((async () => rows) as never);
+		plannerStore.addOffering(rows);
+		render(PlannerScreen);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Wed, 1 class' }));
+		const lecture = document.querySelectorAll<HTMLButtonElement>('.planner-block__label')[1];
+		await fireEvent.pointerDown(lecture, { pointerId: 1, pointerType: 'mouse', clientX: 12 });
+		await fireEvent.pointerMove(lecture, { pointerId: 1, pointerType: 'mouse', clientX: 40 });
+		expect(escapeActions.hasAction()).toBe(true);
+		await fireEvent.keyDown(lecture, { key: 'Escape' });
+		expect(escapeActions.hasAction()).toBe(false);
+		expect(lecture).toHaveFocus();
+		expect(document.querySelector('.planner-grid.dragging')).toBeNull();
+		await fireEvent.pointerUp(lecture, { pointerId: 1, pointerType: 'mouse' });
+		await fireEvent.click(lecture, { detail: 1 });
+		expect(screen.queryByRole('group', { name: 'Class details' })).toBeNull();
+		expect(plannerStore.activePlan?.sections[0]?.section).toBe('AB-1L');
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	test('remembers List and Week after remount and returns from search without changing the preference', async () => {
+		const rows = [row({})];
+		plannerStore.addOffering(rows);
+		const visit = () => {
+			vi.mocked(getClassesByCourseCode).mockImplementationOnce((async () => rows) as never);
+			return render(PlannerScreen);
+		};
+		const first = visit();
+		await fireEvent.click(await screen.findByRole('button', { name: 'List' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Add a class' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Back to plan' }));
+		expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
+		await fireEvent.click(screen.getByRole('button', { name: 'Add a class' }));
+		await first.unmount();
+		const second = visit();
+		expect(await screen.findByRole('button', { name: 'List' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Week' }));
+		await second.unmount();
+		visit();
+		expect(await screen.findByRole('button', { name: 'Week' })).toHaveAttribute(
+			'aria-pressed',
+			'true'
+		);
+	});
+
+	test('keeps the view scoped to each plan and semester', async () => {
+		const rows = [row({})];
+		vi.mocked(getClassesByCourseCode).mockImplementationOnce((async () => rows) as never);
+		plannerStore.addOffering(rows);
+		const original = plannerStore.activePlan?.id ?? '';
+		render(PlannerScreen);
+		await fireEvent.click(await screen.findByRole('button', { name: 'List' }));
+		plannerStore.duplicatePlan(original);
+		const expectView = (name: string) =>
+			vi.waitFor(() =>
+				expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true')
+			);
+		await expectView('Week');
+		plannerStore.selectPlan(original);
+		await expectView('List');
+		termStore.activeTermId = 1253;
+		plannerStore.addOffering([row({ termId: 1253, courseCode: 'MATH 27' })]);
+		await expectView('Week');
+		expect(plannerStore.activePlan?.sections.map((section) => section.courseCode)).toEqual([
+			'MATH 27'
+		]);
+		termStore.activeTermId = 1252;
+		await expectView('List');
+		expect(plannerStore.activePlan?.sections.map((section) => section.courseCode)).toEqual([
+			'CMSC 128'
+		]);
 	});
 
 	test('shows conflict badge and outlines for overlapping sections', async () => {
