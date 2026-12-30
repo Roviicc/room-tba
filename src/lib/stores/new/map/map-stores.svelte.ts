@@ -1,4 +1,7 @@
 import type * as maplibre from 'maplibre-gl';
+import type { ComponentProps } from 'svelte';
+import type { MapLibre } from 'svelte-maplibre';
+import type { BuildingViewport } from '#lib/utils/map/camera.js';
 import {
 	CAMPUS_DEFAULT_CAMERA,
 	CAMPUS_MAX_BOUNDS,
@@ -18,8 +21,8 @@ type MarkerFilter = 'events' | 'buildings' | 'orgs' | 'places' | 'all';
 type FlyToParams = Parameters<Exclude<maplibre.MapLibreMap['flyTo'], 'undefined'>>;
 type FlyToOptions = FlyToParams[0];
 type InitialMapOptions = Pick<
-	maplibre.MapOptions,
-	'center' | 'zoom' | 'pitch' | 'bounds' | 'bearing'
+	ComponentProps<typeof MapLibre>,
+	'center' | 'zoom' | 'pitch' | 'bounds' | 'bearing' | 'minZoom' | 'maxBounds'
 >;
 
 export class MapStore {
@@ -50,6 +53,12 @@ export class MapStore {
 
 	public getRawInstance = () => this.mapInstance;
 	public setRawInstance = (v: maplibre.MapLibreMap | undefined) => (this.mapInstance = v);
+
+	buildingViewport?: BuildingViewport;
+
+	releaseBuilding() {
+		if (this.buildingViewport) this.buildingViewport.center = undefined;
+	}
 
 	public startPickingPin() {
 		this.pickingPin = true;

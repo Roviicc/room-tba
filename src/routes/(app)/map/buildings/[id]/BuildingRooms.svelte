@@ -10,9 +10,10 @@
 		counts: Map<number, number> | null;
 		preview: boolean;
 		showAll: () => void;
+		query?: string;
+		onchoose?: (id: number) => void;
 	}
-	const { rooms, counts, preview, showAll }: Props = $props();
-	let query = $state('');
+	let { rooms, counts, preview, showAll, query = $bindable(''), onchoose }: Props = $props();
 	let field = $state<HTMLInputElement>();
 	const term = $derived(preview ? '' : query.trim().toLowerCase());
 	const matches = $derived(
@@ -51,7 +52,15 @@
 {#snippet rows(list: Rooms)}
 	{#each list as room (room.id)}
 		{@const count = counts?.get(room.id)}
-		<a class="room" href={resolve(`map/rooms/${room.id}`)}>
+		<a
+			class="room"
+			data-room-id={room.id}
+			href={resolve(`map/rooms/${room.id}`)}
+			onclick={(event) => {
+				if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+					onchoose?.(room.id);
+			}}
+		>
 			<LineIcon name="Class" />
 			<strong>{room.code}</strong>
 			{#if count != null}<small>{count} {count === 1 ? 'class' : 'classes'}</small>{/if}
@@ -74,6 +83,7 @@
 				onkeydown={(event) => {
 					if (event.key === 'Escape') {
 						event.preventDefault();
+						event.stopPropagation();
 						if (query) clear();
 						else field?.blur();
 					} else if (event.key === 'Enter') field?.blur();
@@ -101,7 +111,7 @@
 	{:else}
 		{#if groups.length > 1}
 			{#each groups as [name, list] (name)}
-				<details>
+				<details data-division={name}>
 					<summary>{name} ({list.length})</summary>
 					{@render rows(list)}
 				</details>

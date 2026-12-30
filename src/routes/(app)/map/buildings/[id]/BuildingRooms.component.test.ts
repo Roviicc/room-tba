@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, test, vi } from 'vitest';
 import BuildingRooms from './BuildingRooms.svelte';
+import { captureRoomPosition, restoreRoomPosition } from './room-position.js';
 
 vi.mock('#lib/utils/context.js', () => ({
 	getTermStore: () => ({ terms: [] })
@@ -53,6 +54,23 @@ describe('Building rooms', () => {
 		await rerender({ ...props, rooms: [] });
 		expect(screen.getByText('No rooms listed for this building yet.')).toBeVisible();
 		expect(screen.queryByLabelText('Search rooms')).toBeNull();
+	});
+
+	test('reopens the saved divisions before focusing a room on a long list', () => {
+		const many = Array.from({ length: 16 }, (_, id) => ({
+			id,
+			code: `ROOM ${id}`,
+			divisionName: id % 2 ? 'Physics' : 'Biology'
+		}));
+		const { container } = render(BuildingRooms, { ...props, rooms: many, counts: null });
+		const groups = container.querySelectorAll('details');
+		for (const group of groups) group.open = true;
+		const saved = captureRoomPosition(container, 15);
+		for (const group of groups) group.open = false;
+		restoreRoomPosition(container, saved);
+		expect(container.querySelectorAll('details[open]')).toHaveLength(2);
+		expect(screen.getByRole('link', { name: 'ROOM 15' })).toHaveFocus();
+		expect(screen.getByLabelText('Search rooms')).not.toHaveFocus();
 	});
 
 	test('can search a long list across closed division groups', async () => {

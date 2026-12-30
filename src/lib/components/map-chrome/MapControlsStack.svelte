@@ -3,6 +3,7 @@
 	import LocateFixed from '@lucide/svelte/icons/locate-fixed';
 	import Navigation2 from '@lucide/svelte/icons/navigation-2';
 	import type { MapLibreEvent } from 'maplibre-gl';
+	import { moveCamera, stepZoom, zoomRange } from '#lib/utils/map/camera.js';
 	import { isMap2DPitch } from '#lib/constants/map/dimension.js';
 	// import { userLocation, map } from '#lib/stores.svelte.js';
 	import compassIcon from '../../../assets/icons/compass.svg?url';
@@ -19,6 +20,9 @@
 
 	let bearing = $state(0);
 	let pitch = $state(0);
+	let canZoomIn = $state(false);
+	let canZoomOut = $state(false);
+	let zoomTarget: number | undefined;
 
 	const is2D = $derived(isMap2DPitch(pitch));
 	/** compass.svg has N + red tip upright at 0°; counter-rotate with map bearing. */
@@ -39,36 +43,42 @@
 		if (event.originalEvent) userLocation.followMode = 'off';
 	}
 
-	function syncCamera() {
-		const mapInstance = map.getRawInstance();
-		if (!mapInstance) return;
-		bearing = mapInstance.getBearing();
-		pitch = mapInstance.getPitch();
-	}
-
 	$effect(() => {
-		const mapInstance = map.getRawInstance();
-		if (!mapInstance) return;
-		syncCamera();
-		const onChange = () => syncCamera();
-		mapInstance.on('rotate', onChange);
-		mapInstance.on('pitch', onChange);
-		mapInstance.on('move', onChange);
-		mapInstance.on('dragstart', stopFollowing);
-		mapInstance.on('rotatestart', stopFollowing);
+		const instance = map.getRawInstance();
+		if (!instance) return;
+		const sync = () => {
+			bearing = instance.getBearing();
+			pitch = instance.getPitch();
+			const zoom = instance.getZoom();
+			const { min, max } = zoomRange(instance);
+			canZoomIn = zoom < max - 0.0001;
+			canZoomOut = zoom > min + 0.0001;
+		};
+		const finish = () => {
+			zoomTarget = undefined;
+			sync();
+		};
+		sync();
+		instance.on('move', sync);
+		instance.on('resize', sync);
+		instance.on('moveend', finish);
+		instance.on('dragstart', stopFollowing);
+		instance.on('rotatestart', stopFollowing);
 		return () => {
-			mapInstance.off('rotate', onChange);
-			mapInstance.off('pitch', onChange);
-			mapInstance.off('move', onChange);
-			mapInstance.off('dragstart', stopFollowing);
-			mapInstance.off('rotatestart', stopFollowing);
+			instance.off('move', sync);
+			instance.off('resize', sync);
+			instance.off('moveend', finish);
+			instance.off('dragstart', stopFollowing);
+			instance.off('rotatestart', stopFollowing);
 		};
 	});
 
 	function zoomBy(delta: number) {
-		const mapInstance = map.getRawInstance();
-		if (!mapInstance) return;
-		mapInstance.easeTo({ zoom: mapInstance.getZoom() + delta, duration: 200 });
+		const instance = map.getRawInstance();
+		if (!instance) return;
+		// Fast taps accumulate against the pending destination, not a partially eased frame.
+		zoomTarget = stepZoom(zoomTarget ?? instance.getZoom(), delta, zoomRange(instance));
+		moveCamera(instance, map.buildingViewport, 200, { zoom: zoomTarget });
 	}
 </script>
 
@@ -145,6 +155,7 @@
 			type="button"
 			class="map-ctrl-zoom__btn m-0 box-border inline-flex w-full flex-1 cursor-pointer items-center justify-center rounded-none border-none p-0 text-center text-[1.05rem] leading-none font-medium"
 			aria-label="Zoom in"
+			disabled={!canZoomIn}
 			onclick={() => zoomBy(1)}
 		>
 			+
@@ -153,6 +164,7 @@
 			type="button"
 			class="map-ctrl-zoom__btn m-0 box-border inline-flex w-full flex-1 cursor-pointer items-center justify-center rounded-none border-none p-0 text-center text-[1.05rem] leading-none font-medium"
 			aria-label="Zoom out"
+			disabled={!canZoomOut}
 			onclick={() => zoomBy(-1)}
 		>
 			−
@@ -215,7 +227,12 @@
 		background: var(--theme-surface, #fafafa);
 	}
 
-	.map-ctrl-zoom__btn:hover {
+	.map-ctrl-zoom__btn:disabled {
+		cursor: default;
+		color: color-mix(in srgb, var(--theme-text, #111) 38%, transparent);
+	}
+
+	.map-ctrl-zoom__btn:enabled:hover {
 		background: rgb(0 0 0 / 0.04);
 	}
 </style>

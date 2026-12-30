@@ -3,10 +3,7 @@
 	import { MapLibre, RasterLayer, RasterTileSource } from 'svelte-maplibre';
 	import { PUBLIC_MAPTILER_KEY } from '$app/env/public';
 	// import UserLocationMarker from './UserLocationMarker.svelte';
-	import BuildingMarkers from './BuildingMarkers.svelte';
-	import OrgMarkers from './OrgMarkers.svelte';
-	import PlaceMarkers from './PlaceMarkers.svelte';
-	import DormMarkers from './DormMarkers.svelte';
+	import CampusPins from './CampusPins.svelte';
 	import TransitRouteLine from './TransitRouteLine.svelte';
 	import TrailLine from './TrailLine.svelte';
 	import DirectionsLine from './directions/DirectionsLine.svelte';
@@ -19,7 +16,6 @@
 		getMapEditStore,
 		getMapStore,
 		getMapTypeStore,
-		getSearchInfo,
 		getThemeStore
 	} from '#lib/utils/context.js';
 	import UserLocationMarker from './UserLocationMarker.svelte';
@@ -31,7 +27,6 @@
 
 	const map = getMapStore();
 	const mapEdit = getMapEditStore();
-	const searchInfo = getSearchInfo();
 	const theme = getThemeStore();
 	const mapType = getMapTypeStore();
 	const satellite = $derived(mapType.type === 'satellite');
@@ -56,7 +51,7 @@
 			<RasterTileSource
 				url={`https://api.maptiler.com/tiles/satellite-v2/tiles.json?key=${PUBLIC_MAPTILER_KEY}`}
 			>
-				<RasterLayer beforeLayerType="symbol" />
+				<RasterLayer beforeLayerType="symbol" paint={{}} />
 			</RasterTileSource>
 		{/if}
 
@@ -87,17 +82,7 @@
 		<TrailLine />
 		<DirectionsLine />
 
-		<!-- Buildings -->
-		<BuildingMarkers showBuildingPins={true} zoomLevel={15} />
-
-		<!-- Dorm -->
-		<DormMarkers showDormPins={true} zoomLevel={16} />
-
-		<!-- Orgs -->
-		<OrgMarkers orgPinFilter="all" zoomLevel={17} />
-
-		<!-- Places -->
-		<PlaceMarkers placePinFilter="all" zoomLevel={13} />
+		<CampusPins />
 	</MapLibre>
 </div>
 

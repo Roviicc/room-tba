@@ -1,51 +1,23 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
-	import { resolve } from '$app/paths';
-	import MapEntityPin from '#lib/components/map/MapEntityPin.svelte';
-	import PinGlyph from '#lib/components/map/PinGlyph.svelte';
 	import { getMapDormsData } from '#lib/functions/dorms.remote.js';
-	import { getMapStore, getSearchInfo } from '#lib/utils/context.js';
 	import { hasLocation } from '#lib/utils/map/marker.js';
+	import type { CampusPin } from '#lib/utils/map/pin-clusters.js';
 
-	interface Props {
-		showDormPins: boolean;
-		zoomLevel: number;
-	}
-
-	const { showDormPins, zoomLevel }: Props = $props();
-
-	const map = await getMapStore();
-	const searchInfo = getSearchInfo();
-	const dorms = await getMapDormsData();
-
-	const filteredDorms = $derived.by(() => {
-		return dorms;
-		// if (!loaded || !showDormPins) return [];
-		// return dorms.filter((dorm) => dormMatchesTypeFilter(dorm, buildingTypeFilter.value));
+	const { onPins }: { onPins: (pins: CampusPin[]) => void } = $props();
+	const dorms = getMapDormsData();
+	await dorms;
+	$effect(() => {
+		const pins: CampusPin[] = [];
+		for (const dorm of dorms.current ?? []) {
+			if (!hasLocation(dorm)) continue;
+			const { id, version, name, lon, lat } = dorm;
+			pins.push({
+				target: { entityType: 'dorm', id, name, version },
+				lngLat: [lon, lat],
+				icon: 'dorm',
+				tone: dorm.isUpManaged ? 'dorm' : 'privateDorm'
+			});
+		}
+		onPins(pins);
 	});
-
-	function handleMarkerClick(dorm: (typeof filteredDorms)[number]) {
-		return async () => {
-			await goto(resolve(`map/dorms/${dorm.id}`));
-			if (dorm.lon && dorm.lat) map.centerMarker([dorm.lon, dorm.lat]);
-		};
-	}
 </script>
-
-{#each filteredDorms as dorm (`dorm:${dorm.id}`)}
-	{#if hasLocation(dorm) && (map.withinZoom(zoomLevel) || searchInfo.isActiveMarker(dorm.name, 'dorm'))}
-		{#if dorm.lat && dorm.lon}
-			<MapEntityPin
-				label={dorm.name}
-				target={{ entityType: 'dorm', id: dorm.id, name: dorm.name, version: dorm.version }}
-				tone={dorm.isUpManaged ? 'dorm' : 'privateDorm'}
-				active={searchInfo.isActiveMarker(dorm.name, 'dorm')}
-				lngLat={[dorm.lon, dorm.lat]}
-				onclick={handleMarkerClick(dorm)}
-				dimmed={searchInfo.hasActiveResult()}
-			>
-				<PinGlyph name="dorm" size={18} />
-			</MapEntityPin>
-		{/if}
-	{/if}
-{/each}

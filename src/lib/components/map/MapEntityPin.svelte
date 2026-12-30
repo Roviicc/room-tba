@@ -4,7 +4,6 @@
 	import type { Snippet } from 'svelte';
 	import type { Marker as MapLibreMarker } from 'maplibre-gl';
 	import { Marker } from 'svelte-maplibre';
-	import { fade } from 'svelte/transition';
 	import type { PinTarget } from '#lib/stores/new/editor/MapEditStore.svelte.js';
 	import { getMapEditStore } from '#lib/utils/context.js';
 
@@ -32,6 +31,7 @@
 		tone?: EntityPinTone;
 		/** Read mode: hover detail comes from EntityHoverPreview, not the pin label. */
 		useCentralHoverPreview?: boolean;
+		offset?: [number, number];
 		lngLat: [number, number];
 	};
 
@@ -50,6 +50,7 @@
 		sponsored = false,
 		tone = 'building',
 		useCentralHoverPreview = false,
+		offset,
 		lngLat: coords
 	}: Props = $props();
 
@@ -67,7 +68,10 @@
 
 	async function handleDragEnd({ lngLat: [lon, lat] }: { lngLat: [number, number] }) {
 		editing = false;
-		if (!target) return;
+		if (!target || !editable) {
+			marker?.setLngLat(coords);
+			return;
+		}
 		saveState = 'saving';
 		const moved = await mapEdit.movePin(target, { lat: coords[1], lon: coords[0] }, { lat, lon });
 		saveState = moved ? 'saved' : 'failed';
@@ -91,16 +95,11 @@
 		editable && (hovered || editing || active || saveState !== 'idle')
 	);
 	const showExpandedPin = $derived(editable && showDragAffordance);
-
-	// function handleKeydown(event: KeyboardEvent) {
-	// 	if (!onclick || (event.key !== 'Enter' && event.key !== ' ')) return;
-	// 	event.preventDefault();
-	// 	onclick(event);
-	// }
 </script>
 
 <Marker
 	bind:marker
+	{offset}
 	lngLat={[coords[0], coords[1]]}
 	{onclick}
 	draggable={target !== undefined}
@@ -111,6 +110,8 @@
 	onmouseleave={() => (hovered = false)}
 >
 	<button
+		type="button"
+		data-campus-pin={target && target.entityType + ':' + target.id}
 		class="map-entity-pin"
 		class:active
 		class:building={tone === 'building'}
@@ -132,12 +133,9 @@
 		class:failed={saveState === 'failed'}
 		class:sponsored
 		aria-label={sponsored ? `${label}, sponsored` : label}
-		role={onclick ? 'button' : undefined}
-		tabindex={onclick ? 0 : undefined}
-		// onkeydown={handleKeydown}
+		tabindex={onclick ? 0 : -1}
 		{onpointerenter}
 		{onpointerleave}
-		transition:fade={{ duration: 125 }}
 	>
 		<span class="inline-flex leading-[0]" aria-hidden="true">
 			{@render children()}
@@ -173,6 +171,7 @@
 <style>
 	button.map-entity-pin {
 		all: unset;
+		display: flex;
 		position: relative;
 		border: 2px solid white;
 		border-radius: 50%;
@@ -184,6 +183,11 @@
 		transition:
 			transform 0.2s,
 			scale 1.5s;
+	}
+
+	.map-entity-pin:focus-visible {
+		outline: 3px solid var(--theme-focus);
+		outline-offset: 3px;
 	}
 
 	.map-entity-pin.building {
@@ -386,6 +390,10 @@
 	}
 
 	.pin-label {
+		max-width: 11rem;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+		overflow: hidden;
 		background-color: var(--theme-surface, white);
 		color: var(--theme-text, black);
 		opacity: 0;
@@ -407,6 +415,8 @@
 		color: white;
 	}
 
+	.map-entity-pin:focus-visible,
+	.map-entity-pin:focus-visible .pin-label,
 	.map-entity-pin:not(.preview-suppressed):hover .pin-label,
 	.map-entity-pin .pin-label.active,
 	.map-entity-pin .pin-label.persistent {
@@ -415,5 +425,11 @@
 
 	.pin-status {
 		border-left: 1px solid currentColor;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		button.map-entity-pin,
+		.pin-label {
+			transition: none;
+		}
 	}
 </style>

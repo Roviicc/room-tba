@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { snapshot } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { untrack, tick } from 'svelte';
@@ -24,10 +25,12 @@
 		getToast,
 		getUserLocation
 	} from '#lib/utils/context.js';
+	import { buildingViewport, moveCamera } from '#lib/utils/map/camera.js';
 	import { copyTextToClipboard } from '#lib/utils/clipboard.js';
 	import { getGoogleMapsPinUrl } from '#lib/utils/google-maps-links.js';
 	import { getTransitMapPath } from '#lib/utils/route/route-links.js';
 	import BuildingRooms from './BuildingRooms.svelte';
+	import { captureRoomPosition, restoreRoomPosition, type RoomPosition } from './room-position.js';
 
 	const { building }: { building: Awaited<ReturnType<typeof getBuildingById>> } = $props();
 	const map = getMapStore();
@@ -45,6 +48,7 @@
 	let tab = $state<Tab>('Overview');
 	let collapsed = $state(false);
 	let sheet: HTMLElement;
+	let credits: HTMLElement;
 	let dialog: HTMLDialogElement;
 	let startY = 0;
 	let dragged = false;
@@ -62,6 +66,46 @@
 			new URLSearchParams({ to: building.lat + ',' + building.lon, name })
 	);
 	const saved = $derived(savedPlaces.isSaved(page.url.pathname));
+
+	let roomQuery = $state('');
+	let selectedRoom: number | null = null;
+	let pendingPosition = $state.raw<RoomPosition>();
+
+	snapshot({
+		id: 'building-panel',
+		capture: () => ({
+			buildingId: building.id,
+			tab,
+			query: roomQuery,
+			termId: termStore.activeTermId,
+			position: captureRoomPosition(sheet, selectedRoom)
+		}),
+		restore: (visit) => {
+			if (visit.buildingId !== building.id) return;
+			tab = visit.tab;
+			roomQuery = visit.query;
+			pendingPosition = visit.position;
+			const termId = visit.termId;
+			if (termId != null && termId !== termStore.activeTermId) {
+				void termStore.init().then(() => {
+					if (sheet?.isConnected && termStore.terms.some((term) => term.id === termId)) {
+						termStore.activeTermId = termId;
+					}
+				});
+			}
+		}
+	});
+
+	// The history entry can arrive before the rooms query or the filtered rows.
+	$effect(() => {
+		const position = pendingPosition;
+		if (!position || (tab !== 'Photos' && !rooms.current)) return;
+		const frame = requestAnimationFrame(() => {
+			restoreRoomPosition(sheet, position);
+			pendingPosition = undefined;
+		});
+		return () => cancelAnimationFrame(frame);
+	});
 
 	$effect(() => {
 		const path = page.url.pathname;
@@ -93,41 +137,87 @@
 		return () => controller.abort();
 	});
 
-	// Keep the selected pin in the visible portion of the map without changing
-	// the map's persistent camera padding for the next route.
-	function center(tilt = false, instant = false) {
-		const rect = sheet.getBoundingClientRect();
-		const offset: [number, number] = phone.current
-			? [0, (rect.top - window.innerHeight) / 2 - 18]
-			: [rect.right / 2, 0];
-		map.flyTo({
-			center: [building.lon, building.lat],
-			offset,
-			padding: { top: 0, left: 0, right: 0, bottom: 0 },
-			duration: reducedMotion.current || instant ? 0 : 400,
-			...(tilt ? { pitch: 55, zoom: 18 } : {})
+	// Measure the final layout before animating. Height can change to or from auto
+	// (collapsed), or without a transition when the keyboard or reduced motion is on.
+	let reposition: ((tilt?: boolean) => void) | undefined;
+	$effect(() => {
+		const instance = map.getRawInstance();
+		if (!instance) return;
+		const mobile = phone.current;
+		if (!mobile) collapsed = false;
+		const canvas = instance.getContainer();
+		const center: [number, number] = [building.lon, building.lat];
+		let animation: Animation | undefined;
+		let previousHeight = 0;
+		let previousWidth = 0;
+
+		const layout = (tilt = false) => {
+			const reduce = reducedMotion.current;
+			const previous = map.buildingViewport;
+			const attached = !previous || previous.center || tilt;
+			const from = animation ? sheet.getBoundingClientRect().height : previousHeight;
+			animation?.cancel();
+			animation = undefined;
+			const rect = sheet.getBoundingClientRect();
+			const viewport = buildingViewport(
+				canvas.getBoundingClientRect(),
+				rect,
+				mobile,
+				credits.offsetHeight + 4
+			);
+			if (attached) viewport.center = center;
+			map.buildingViewport = viewport;
+			const changed =
+				!previous ||
+				previous.size[0] !== viewport.size[0] ||
+				previous.size[1] !== viewport.size[1] ||
+				previous.offset[1] !== viewport.offset[1];
+
+			if (mobile && !reduce && from && from !== rect.height && previousWidth === rect.width) {
+				animation = sheet.animate([{ height: `${from}px` }, { height: `${rect.height}px` }], {
+					duration: 240,
+					easing: 'cubic-bezier(.2,.75,.25,1)'
+				});
+			}
+			previousHeight = rect.height;
+			previousWidth = rect.width;
+			if (changed || tilt) {
+				moveCamera(instance, viewport, reduce ? 0 : 260, tilt ? { pitch: 55, zoom: 18 } : {});
+			}
+		};
+
+		const observer = new ResizeObserver(() => {
+			if (animation?.playState !== 'running') layout();
 		});
-	}
+		observer.observe(canvas);
+		observer.observe(sheet);
+		observer.observe(credits);
+		// A software keyboard can shrink the panel container but leave the canvas alone.
+		if (sheet.parentElement) observer.observe(sheet.parentElement);
+		const release = () => map.releaseBuilding();
+		instance.on('dragstart', release);
+		instance.on('rotatestart', release);
+		reposition = layout;
+		// An instant camera move synchronously dispatches MapLibre events. Do not
+		// subscribe this effect to reactive state read by those event listeners.
+		untrack(layout);
+		return () => {
+			instance.off('dragstart', release);
+			instance.off('rotatestart', release);
+			observer.disconnect();
+			animation?.cancel();
+			instance.stop();
+			map.buildingViewport = undefined;
+			instance.setPadding({ top: 0, left: 0, right: 0, bottom: 0 });
+			reposition = undefined;
+		};
+	});
 
 	$effect(() => {
-		if (!map.isMapReady()) return;
-		if (!phone.current) collapsed = false;
-		const frame = requestAnimationFrame(() => center());
-		// A virtual keyboard can resize the visual viewport before the map canvas.
-		// Move the pin once both the canvas and the panel have settled.
-		let timer: ReturnType<typeof setTimeout>;
-		const resize = () => {
-			clearTimeout(timer);
-			timer = setTimeout(() => center(false, true), 150);
-		};
-		window.addEventListener('resize', resize);
-		window.visualViewport?.addEventListener('resize', resize);
-		return () => {
-			clearTimeout(timer);
-			cancelAnimationFrame(frame);
-			window.removeEventListener('resize', resize);
-			window.visualViewport?.removeEventListener('resize', resize);
-		};
+		// Handle a second tab or handle press while the first animation is running.
+		void tab;
+		void collapsed;
+		untrack(() => reposition?.());
 	});
 
 	// If input blur expands the header between pointer down and click, the
@@ -144,7 +234,6 @@
 		collapsed = false;
 		await tick();
 		sheet.scrollTop = 0;
-		if (reducedMotion.current) center();
 	}
 
 	function moveTab(event: KeyboardEvent, index: number) {
@@ -201,7 +290,7 @@
 	}
 </script>
 
-<div class="credits">
+<div class="credits" bind:this={credits}>
 	© Room TBA · <a href={OSM_COPYRIGHT_URL} target="_blank" rel="noopener noreferrer"
 		>© OpenStreetMap contributors</a
 	>
@@ -218,9 +307,6 @@
 	bind:this={sheet}
 	aria-label={name}
 	onmousedowncapture={keepSearchFocus}
-	ontransitionend={(e) => {
-		if (e.target === sheet && e.propertyName === 'height') center();
-	}}
 >
 	<button
 		class="handle"
@@ -337,6 +423,8 @@
 					<BuildingRooms
 						rooms={rooms.current}
 						{counts}
+						bind:query={roomQuery}
+						onchoose={(id) => (selectedRoom = id)}
 						preview={tab === 'Overview'}
 						showAll={() => select('Rooms')}
 					/>
@@ -383,7 +471,7 @@
 				dialog.close();
 				if (phone.current) collapsed = true;
 				await tick();
-				center(true);
+				reposition?.(true);
 			}}><Box size={18} />3D view <LineIcon name="ChevronRight" size={16} /></button
 		>
 		<a href={pin} target="_blank" rel="noopener noreferrer"
@@ -778,9 +866,6 @@
 		}
 	}
 	@media (prefers-reduced-motion: no-preference) {
-		.building-sheet {
-			transition: height 200ms ease-out;
-		}
 		.tabs button {
 			transition:
 				box-shadow 0.16s ease,
