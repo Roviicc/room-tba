@@ -1,3 +1,4 @@
+import type { DormKind } from "@constants/building-types";
 import { SvelteMap } from "svelte/reactivity";
 import { dismissEphemeralOverlays } from "../overlay-stack.js";
 import { buildingTypeFilter } from "./filter-stores.svelte";
@@ -78,6 +79,31 @@ export class QueryStore {
    * buildings" only shows when the rider actually came from that list.
    */
   browseOrigin: string | null = $state(null);
+
+  /**
+   * The open list or place has a title and its own X, so the search bar drops
+   * its X (and on phones steps aside entirely).
+   */
+  get ownsSheetHeader() {
+    const { type, category } = this._queryStore;
+    return (
+      type === "result" &&
+      category !== null &&
+      [
+        "browse",
+        "building",
+        "dorm",
+        "place",
+        "room",
+        "organization",
+        "college",
+        "division",
+        "events",
+        "classes",
+        "class",
+      ].includes(category)
+    );
+  }
 
   updateQuery = (obj: QueryStoreState) => {
     const previous = this._queryStore;
@@ -275,6 +301,10 @@ export class SidePanelStore {
   active = $state<boolean>(false);
   collapsed: boolean = $state(false);
   mobileSheetSnap: MobileSheetSnap = $state("closed");
+  /** A list opened from a filter chip: a few results first, map in use. */
+  summary: boolean = $state(false);
+  /** The dorm filter's narrowing, shared by the list and the pins. */
+  dormKind: DormKind | null = $state(null);
   /** One-shot ask from sheet content (a tab) for SidePanel to raise the sheet. */
   sheetSnapRequest: "expanded" | null = $state(null);
   /**
@@ -283,6 +313,8 @@ export class SidePanelStore {
    * sits in the strip above the sheet, whatever height the sheet peeks at.
    */
   mobileSheetTop = $state(0);
+  /** Where the open place's Back goes; its header sets it. */
+  back = $state<{ label: string; onclick: () => void } | null>(null);
 
   openPanel(state: SidePanelMetaData) {
     this.state = state;

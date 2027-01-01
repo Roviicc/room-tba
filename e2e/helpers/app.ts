@@ -5,6 +5,18 @@ export function campusSearchBox(page: Page): Locator {
   return page.getByRole("searchbox", { name: /search campus/i });
 }
 
+/** On phones an open place takes the search bar's spot; closing it gives the
+ * search bar and the editor tools back. */
+export async function closePlaceSheet(page: Page) {
+  const close = page
+    .getByRole("button", { name: /^close .+ details$/i })
+    .first();
+  if (await close.isVisible().catch(() => false)) {
+    await close.click();
+    await close.waitFor({ state: "hidden", timeout: 10_000 });
+  }
+}
+
 /** Skip landing modal auto-open for this browser context (call before first goto). */
 export async function suppressLandingModal(page: Page) {
   await page.addInitScript(() => {
@@ -71,8 +83,8 @@ export async function waitForAppBoot(page: Page, timeout = 120_000) {
   // Do not focus it: since the Aug 2026 chrome redesign a focused search
   // hides the map filter chips, which broke every browse test that opened
   // a directory right after boot.
-  const search = campusSearchBox(page);
-  await search.waitFor({ state: "visible", timeout: 30_000 });
+  // Attached, not visible: on phones an open place or list takes its room.
+  await page.locator("#search").waitFor({ state: "attached", timeout: 30_000 });
 }
 
 /** Wait briefly for a locator, then click it. False if it never showed.

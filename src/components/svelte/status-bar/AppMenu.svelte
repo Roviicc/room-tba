@@ -1,4 +1,5 @@
 <script lang="ts">
+  import DesignIcon from "@ui/DesignIcon.svelte";
   import UserRound from "@lucide/svelte/icons/user-round";
   import LogOut from "@lucide/svelte/icons/log-out";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -53,6 +54,7 @@
   import {
     adminAuthStore,
     announcementsStore,
+    editorChromeStore,
     mapToolsStore,
     modalStore,
     proposalsStore,
@@ -321,15 +323,13 @@
     onclick={toggleOpen}
   >
     {#if adminAuthStore.username}
-      <Avatar name={displayName} size={variant === "avatar" ? 32 : 24} />
+      <Avatar name={displayName} size={24} />
     {:else}
       <span class="app-menu__trigger-icon" aria-hidden="true">
-        <UserRound size={variant === "avatar" ? 20 : 24} aria-hidden="true" />
+        <DesignIcon name="you-line" size={variant === "tab" ? 22 : 20} />
       </span>
     {/if}
-    {#if variant === "tab"}
-      <span class="app-menu__trigger-label">You</span>
-    {/if}
+    <span class="app-menu__trigger-label">You</span>
   </button>
 
   {#if open}
@@ -403,16 +403,21 @@
                 onclick={then(() => void onSignOut())}
               />
             {:else}
-              <SettingsRow
-                icon={UserRound}
-                label="Sign in"
-                supporting="Keep plans on every device and get credit for edits"
-                onclick={then(handleAccount)}
-              />
+              <div class="account-prompt">
+                <UserRound size={20} aria-hidden="true" />
+                <div><strong>You are not signed in</strong><p>Sign in to keep your plan on every device.</p></div>
+                <button type="button" onclick={then(handleAccount)}>Sign in</button>
+              </div>
             {/if}
           </section>
 
           <section class="app-menu__group" aria-label="Your things">
+            <h3>Yours</h3>
+            <SettingsRow
+              icon={PencilLine}
+              label="Add something to the map"
+              onclick={then(() => editorChromeStore.openAdditionModal())}
+            />
             <SettingsRow
               icon={Star}
               label="Saved and recently viewed"
@@ -615,38 +620,37 @@
     display: inline-flex;
   }
 
-  /* Desktop top bar: a round avatar button, like an account switcher. */
+  /* Desktop top bar: the last link in the row. */
   .app-menu--avatar .app-menu__trigger {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    width: 2.5rem;
-    height: 2.5rem;
-    margin: 0 0 0 0.25rem;
-    padding: 0;
-    border: none;
-    border-radius: 999px;
-    background: transparent;
-    color: var(--theme-text, hsl(5 20% 18%));
+    gap: 0.5rem;
+    height: 2.75rem;
+    padding-inline: 1rem;
+    border-radius: var(--radius-full);
+    color: var(--theme-text);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.3;
   }
 
-  .app-menu--avatar .app-menu__trigger-icon {
-    align-items: center;
-    justify-content: center;
-    width: 2rem;
-    height: 2rem;
-    border-radius: 999px;
-    background: var(--theme-surface-3, hsl(5 20% 90%));
+  .app-menu--avatar .app-menu__trigger:hover {
+    background: var(--theme-soft);
   }
 
-  .app-menu--avatar .app-menu__trigger:hover,
   .app-menu--avatar .app-menu__trigger[aria-expanded="true"] {
-    background: var(--theme-accent-soft, #feeaea);
+    background: var(--theme-accent-soft);
+    color: var(--theme-accent-text);
   }
 
   .app-menu--avatar .app-menu__trigger:focus-visible {
-    outline: 2px solid var(--theme-accent-text, hsl(345 75% 31%));
-    outline-offset: 2px;
+    outline: 3px solid var(--theme-focus);
+  }
+
+  @media (max-width: 71.99rem) {
+    .app-menu--avatar .app-menu__trigger {
+      padding-inline: 0.625rem;
+    }
   }
 
   /* No physical keyboard on touch-only devices: the entry is noise there. */
@@ -780,4 +784,15 @@
     font-weight: 500;
     color: inherit;
   }
+
+  .app-menu__panel, .app-menu__scroll { background:var(--theme-page); color:var(--theme-text); }
+  .account-prompt {
+    display:grid; grid-template-columns:auto 1fr; gap:1rem; align-items:center;
+    background:var(--theme-surface); margin-inline:1rem; padding:1.25rem;
+    border-radius:1.5rem; box-shadow:var(--shadow-card);
+  }
+  .account-prompt p { font-size:0.875rem; color:var(--theme-text-2); }
+  .account-prompt button { display:flex; justify-content:center; align-items:center; grid-column:1/-1; background:var(--theme-accent-fill); color:white; border-radius:1rem; min-height:2.75rem; font-size:0.875rem; font-weight:600; cursor:pointer; }
+  .app-menu__group h3 { padding:0.5rem 1rem; font-size:1rem; font-weight:600; }
+
 </style>

@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { suggest } from "@lib/suggest";
+  import DesignIcon from "@ui/DesignIcon.svelte";
+  import Button from "@ui/ui/Button.svelte";
+  import Row from "@ui/ui/Row.svelte";
   import EntityActionScroll from "./EntityActionScroll.svelte";
   import {
     additionProposalStore,
@@ -27,8 +31,6 @@
   import EntitySaveButton from "./EntitySaveButton.svelte";
   import PlaceSheetHeader from "./PlaceSheetHeader.svelte";
   import { expandCampusAbbreviations } from "@lib/place-facts";
-  import EntityExternalLink from "./EntityExternalLink.svelte";
-  import EntityBackToList from "./EntityBackToList.svelte";
   import BuildingPhoto from "./BuildingPhoto.svelte";
   import EntityLastUpdated from "../EntityLastUpdated.svelte";
   import { getPlaceShareUrl } from "@lib/share-links";
@@ -155,15 +157,9 @@
 
 {#if place}
   <div class="entity-detail">
-    {#if isLandmarkPlaceCategory(place.category)}
-      <EntityBackToList tab="landmarks" label="Back to landmarks" />
-    {:else}
-      <EntityBackToList tab="services" label="Back to establishments" />
-    {/if}
     <PlaceSheetHeader
       title={place.name}
       label={placeCategoryLabel(place.category)}
-      labelTone="green"
       facts={place.hours && place.hours.length <= 60 ? place.hours : null}
       closeLabel="Close place details"
     >
@@ -175,17 +171,17 @@
           destinationLabel={place.name}
         />
       {/if}
+      <EntitySaveButton
+        place={{
+          category: "place",
+          value: place.name,
+          label: place.name,
+          subtitle: placeDirectoryLabel(place.category) || null,
+          lat: place.lat,
+          lon: place.lon,
+        }}
+      />
       <EntityActionScroll>
-        <EntitySaveButton
-          place={{
-            category: "place",
-            value: place.name,
-            label: place.name,
-            subtitle: placeDirectoryLabel(place.category) || null,
-            lat: place.lat,
-            lon: place.lon,
-          }}
-        />
         {#if trailStop}
           {@const stopId = trailStop.id}
           <MapChromeActionChip
@@ -239,20 +235,50 @@
           {expandCampusAbbreviations(place.description)}
         </p>
       {/if}
-      <ul class="place-facts">
+      <ul>
+        {#if !place.hours && ["food", "service"].includes(place.category)}
+          <Row title="Opening hours" detail="Not listed yet">
+            {#snippet icon()}<DesignIcon name="clock" size={22} />{/snippet}
+            {#snippet trailing()}
+              <Button
+                kind="soft"
+                size="small"
+                aria-label="Add opening hours"
+                onclick={() =>
+                  suggest({
+                    kind: "hours",
+                    entityType: "place",
+                    id: place.id,
+                    version: place.version,
+                    name: place.name,
+                  })}
+              >
+                Add
+              </Button>
+            {/snippet}
+          </Row>
+        {/if}
         {#if place.hours && place.hours.length > 60}
-          <li><strong>Hours:</strong> {place.hours}</li>
+          <Row title={place.hours} detail="Hours">
+            {#snippet icon()}<DesignIcon name="clock" size={22} />{/snippet}
+          </Row>
         {/if}
-        {#if place.websiteLink}
-          <li>
-            <EntityExternalLink href={place.websiteLink} label="Website" />
-          </li>
-        {/if}
-        {#if place.facebookLink}
-          <li>
-            <EntityExternalLink href={place.facebookLink} label="Facebook" />
-          </li>
-        {/if}
+        {#each [{ title: "Website", href: place.websiteLink }, { title: "Facebook", href: place.facebookLink }].filter((link) => link.href) as link (link.title)}
+          <Row title={link.title}>
+            {#snippet icon()}<DesignIcon name="external" size={22} />{/snippet}
+            {#snippet trailing()}
+              <Button
+                kind="soft"
+                size="small"
+                href={link.href ?? ""}
+                target="_blank"
+                aria-label={`Open ${place.name} ${link.title}`}
+              >
+                Open
+              </Button>
+            {/snippet}
+          </Row>
+        {/each}
       </ul>
       <EntityLastUpdated
         updatedAt={place.updatedAt}
@@ -332,17 +358,6 @@
 <style>
   @import "./entity-detail.css";
 
-  .place-facts {
-    list-style: none;
-    padding: 0;
-    margin: 0.5rem 0 0.75rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.375rem;
-    font-size: 0.875rem;
-    line-height: 1.5;
-    color: var(--theme-text, #27272a);
-  }
   .place-form {
     display: flex;
     flex-direction: column;

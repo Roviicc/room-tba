@@ -76,6 +76,7 @@
   // a newer one and wrongly flag just-added sections as "no longer offered".
   let refreshSeq = 0;
 
+  let view = $state<"week" | "list" | "search">("week");
   const plan = $derived(plannerStore.activePlan);
   const offerings = $derived.by(() => {
     const seen = new Map<
@@ -600,12 +601,12 @@
       <strong>Why a class may be missing from your day's stops.</strong>
       {ROOM_SCHEDULE_SCOPE_NOTE}
     </p>
-  </details>
-
   <div class="planner-extension" data-amis-connect data-term={plan?.termId ?? termStore.activeTermId}>
     <a href={GRADESIM_URL} target="_blank" rel="noopener">Install GradeSim to see professors from your AMIS session.</a>
     <span>Imported names stay on this device.</span>
   </div>
+
+  </details>
 
   <div class="planner-tabs" role="tablist" aria-label="Plans">
     {#each plannerStore.plansForTerm as tabPlan (tabPlan.id)}
@@ -680,8 +681,22 @@
 
   <div
     class="planner-body"
+    data-view={view}
     class:planner-body--no-side={!plan || plan.sections.length === 0}
   >
+    {#if plan?.sections.length}
+      <div class="view-controls">
+        <div role="group" aria-label="Plan view">
+          <button type="button" aria-pressed={view === "week"} onclick={() => view = "week"}>Week</button>
+          <button type="button" aria-pressed={view === "list"} onclick={() => view = "list"}>List</button>
+        </div>
+        <button type="button" class="add-course" aria-pressed={view === "search"}
+          onclick={() => {
+            view = "search";
+            requestAnimationFrame(() => document.getElementById("planner-course-search")?.focus());
+          }}><Plus size={16} aria-hidden="true" /> Add a class</button>
+      </div>
+    {/if}
     <PlannerCourseSearch {externalProgram} />
 
     <PlannerGrid
@@ -911,7 +926,7 @@
     min-width: 0;
     margin: 0;
     overflow: hidden;
-    font-size: 0.9375rem;
+    font-size: 1.5rem;
     font-weight: 700;
     line-height: 1.2;
     color: var(--theme-text, hsl(0, 0%, 15%));
@@ -1227,7 +1242,7 @@
     grid-template-columns: 17rem minmax(auto, 80rem);
   }
 
-  @media (max-width: 48rem) {
+  @media (max-width: 47.99rem) {
     .planner-body,
     .planner-body--no-side {
       grid-template-columns: minmax(0, 1fr);
@@ -1428,7 +1443,7 @@
 
   /* Landscape phones / small tablets: search beside the week, the Sections
      panel below both, instead of three squeezed columns. */
-  @media (min-width: 48.0625rem) and (max-width: 64rem) {
+  @media (min-width: 48rem) and (max-width: 64rem) {
     .planner-body,
     .planner-body--no-side {
       grid-template-columns: 15rem minmax(0, 1fr);
@@ -1453,6 +1468,40 @@
     }
   }
 
+  /* Narrow desktop / tablet: keep back, title, and term on row 1 and move the
+     five full-label actions onto row 2 so nothing overflows or collapses the
+     title and term chip between 641px and wide desktop. */
+  @media (max-width: 72rem) {
+    .planner-header {
+      flex-wrap: wrap;
+    }
+
+    .planner-title {
+      flex: 0 0 auto;
+    }
+
+    .planner-header :global(.term-filter-chip) {
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: max-content;
+      margin-left: auto;
+    }
+
+    .planner-actions {
+      flex: 1 0 100%;
+    }
+  }
+
+  @media (max-width: 47.99rem) {
+    .planner-action__label {
+      display: none;
+    }
+
+    .planner-action__short {
+      display: inline;
+    }
+  }
+
   /* --- Mobile (phones): designed as its own screen, not the desktop clipped.
      One compact header row (icon-only actions), slim tabs, no hint prose -
      the schedule gets the viewport. --- */
@@ -1468,7 +1517,7 @@
 
     .planner-actions {
       flex: 1 0 100%;
-      gap: 0.5rem;
+      gap: 0.25rem;
       padding: 0 0 0.25rem;
     }
 
@@ -1497,21 +1546,15 @@
       margin-left: auto;
     }
 
-    /* Labeled, equal-width actions on their own row. */
     .planner-action {
-      flex: 1 1 0;
-      min-width: 0;
-      min-height: 2.25rem;
-      padding: 0.25rem 0.5rem;
-      font-size: 0.875rem;
+      flex: 1 0 auto;
+      min-height: 2.75rem;
+      padding: 0.25rem;
+      font-size: 0.8125rem;
     }
 
-    .planner-action__label {
+    .planner-action :global(svg) {
       display: none;
-    }
-
-    .planner-action__short {
-      display: inline;
     }
 
     /* One line; the full text and the save note are a tap away. */
@@ -1625,4 +1668,24 @@
       font-size: 0.875rem;
     }
   }
+
+  .planner-header, .planner-tabs { background:var(--theme-page); }
+  .planner-action { border-radius:0.75rem; }
+  .planner-screen { background:var(--theme-page); color:var(--theme-text); }
+  .planner-tab-item--active, .planner-offering {
+    border-radius:1rem; border:0; background:var(--theme-surface); box-shadow:var(--shadow-card);
+  }
+  .view-controls { display:none; }
+  @media (max-width: 47.99rem) {
+    .view-controls, .view-controls div, .view-controls button { display:flex; align-items:center; }
+    .view-controls { justify-content:space-between; gap:0.5rem; flex-wrap:wrap; }
+    .view-controls div { padding:0.25rem; background:var(--theme-surface-3); border-radius:1rem; }
+    .view-controls button { padding:0.5rem 1rem; border-radius:0.75rem; font-size:0.875rem; font-weight:600; gap:0.5rem; cursor:pointer; }
+    .view-controls div button[aria-pressed="true"] { background:var(--theme-surface); box-shadow:var(--shadow-search); }
+    .view-controls .add-course { background:var(--theme-accent-fill); color:white; border-radius:1rem; min-height:2.75rem; }
+    .planner-body:has(.view-controls):not([data-view="search"]) :global(.course-search),
+    .planner-body:has(.view-controls):not([data-view="week"]) :global(.week-grid),
+    .planner-body:not([data-view="list"]) .planner-side { display:none; }
+  }
+
 </style>

@@ -1,17 +1,15 @@
 <script lang="ts">
+  import DesignIcon from "@ui/DesignIcon.svelte";
   import { sidebarStore } from "@lib/store.svelte";
   import AppMenu from "../status-bar/AppMenu.svelte";
-  import { GRADESIM_URL, UPLB_TOOLS_URL } from "@constants/community-links";
-  import GraduationCap from "@lucide/svelte/icons/graduation-cap";
-  import ArrowUpRight from "@lucide/svelte/icons/arrow-up-right";
-  import ThemeSwitch from "../ThemeSwitch.svelte";
+  import { GRADESIM_URL } from "@constants/community-links";
 
-  type NavId = "map" | "planner" | "finals";
+  type NavId = "map" | "planner" | "today";
 
   const links: { id: NavId; label: string }[] = [
     { id: "map", label: "Map" },
+    { id: "today", label: "Today" },
     { id: "planner", label: "Planner" },
-    { id: "finals", label: "Final exams" },
   ];
 
   const hostTabs = links.map((link) => link.id);
@@ -32,40 +30,6 @@
 </script>
 
 <header class="desktop-top-bar" aria-label="App navigation">
-  <button
-    type="button"
-    class="desktop-top-bar__brand"
-    aria-label="Room TBA home"
-    onclick={() => go("map")}
-  >
-    <img
-      src="/logo-inverted.png"
-      alt=""
-      width="24"
-      height="24"
-      class="desktop-top-bar__logo"
-      decoding="async"
-    />
-    <span class="desktop-top-bar__title">Room TBA</span>
-  </button>
-
-  <div class="desktop-top-bar__ecosystem">
-    <a class="family" href={UPLB_TOOLS_URL} target="_blank" rel="noopener">
-      <img src="/uplb-tools.png" alt="" width="18" height="22" />
-      <span>by UPLB Tools</span>
-    </a>
-    <a
-      class="desktop-top-bar__gradesim"
-      href={GRADESIM_URL}
-      target="_blank"
-      rel="noopener"
-      title="Open Elbi GradeSim to plan grades and compute GWA"
-    >
-      <GraduationCap size={14} aria-hidden="true" />
-      <span>GradeSim</span>
-      <ArrowUpRight size={13} aria-hidden="true" />
-    </a>
-  </div>
   <nav class="desktop-top-bar__nav" aria-label="Primary">
     {#each links as link (link.id)}
       <button
@@ -75,137 +39,88 @@
         aria-current={active === link.id ? "page" : undefined}
         onclick={() => go(link.id)}
       >
+        <DesignIcon name={`${link.id}-line`} size={20} />
         {link.label}
       </button>
     {/each}
+    <a
+      class="desktop-top-bar__gradesim"
+      href={GRADESIM_URL}
+      target="_blank"
+      rel="noopener"
+      title="Open Elbi GradeSim to plan grades and compute GWA"
+    >
+      <DesignIcon name="external" size={20} />
+      <span>GradeSim</span>
+    </a>
     <!-- You: account, sign in and everything that is not a tab (the Wiki
          sits under Help & feedback there), the same sheet the phone opens. -->
-    <ThemeSwitch variant="toggle" />
     <AppMenu bind:open={menuOpen} {hostTabs} variant="avatar" />
   </nav>
 </header>
 
 <style>
-  .desktop-top-bar__ecosystem {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin-right: auto;
-    min-width: 0;
-  }
-
-  .family {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-height: 2rem;
-    padding: 0.25rem 0;
-    color: var(--theme-text);
-    font: inherit;
-    font-size: 0.75rem;
-    text-decoration: none;
-    white-space: nowrap;
-  }
-
-  .family img {
-    object-fit: contain;
-  }
-
-  .desktop-top-bar__gradesim {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-    min-height: 2rem;
-    padding: 0.25rem 0.75rem;
-    border: 1px solid var(--theme-accent-border, hsl(5 40% 80%));
-    border-radius: 999px;
-    background: var(--theme-surface, #fff);
-    color: var(--theme-accent-text, #7e272c);
-    font: inherit;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    text-decoration: none;
-    white-space: nowrap;
-  }
-
-  .desktop-top-bar__gradesim:hover,
-  .desktop-top-bar__gradesim:focus-visible {
-    background: var(--theme-accent-soft, #feeaea);
-  }
-
-  .desktop-top-bar__gradesim:focus-visible {
-    outline: 2px solid var(--theme-accent-text, #7e272c);
-    outline-offset: 2px;
-  }
   .desktop-top-bar {
     pointer-events: auto;
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
+    /* The search field sits in this bar on the map (see Search.svelte). */
+    justify-content: flex-end;
     box-sizing: border-box;
-    width: 100%;
-    height: var(--desktop-top-bar-height, 3.5625rem);
-    padding: 0 clamp(0.75rem, 1.5vw, 1.25rem);
-    background: var(--theme-accent-soft, #f9f6f6);
-    border-bottom: 1px solid var(--theme-accent-border, hsl(5 12% 88%));
+    height: var(--desktop-top-bar-height);
+    padding-inline: 1.5rem;
+    border-bottom: 1px solid var(--theme-line);
+    background: var(--theme-surface);
+    color: var(--theme-text);
     z-index: 1;
   }
 
-  .desktop-top-bar__brand {
+  nav {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  nav > button,
+  nav > a {
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
-    margin: 0;
-    padding: 0;
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    text-align: left;
-  }
-
-  .desktop-top-bar__logo {
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-  }
-
-  .desktop-top-bar__title {
-    font-family: Figtree, system-ui, sans-serif;
-    font-size: clamp(0.95rem, 1.15vw, 1.09rem);
-    font-weight: 700;
-    line-height: 1;
-    color: var(--theme-accent-text, #7e272c);
-  }
-
-  .desktop-top-bar__nav {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.25rem;
-    min-width: 0;
-  }
-
-  .desktop-top-bar__link {
-    margin: 0;
-    padding: 0.5rem 0.75rem;
-    border: none;
-    border-radius: 10px;
-    background: transparent;
-    color: var(--theme-text, #332529);
-    font: inherit;
-    font-size: clamp(0.8125rem, 0.95vw, 0.875rem);
-    text-decoration: none;
+    height: 2.75rem;
+    padding-inline: 1rem;
+    border-radius: var(--radius-full);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.3;
     cursor: pointer;
   }
 
-  .desktop-top-bar__link--active {
-    background: var(--theme-accent-soft, #feeaea);
+  nav > button:hover,
+  nav > a:hover {
+    background: var(--theme-soft);
   }
 
-  .desktop-top-bar__link:hover {
-    background: var(--theme-accent-soft, #feeaea);
+  nav > .desktop-top-bar__link--active,
+  nav > .desktop-top-bar__link--active:hover {
+    background: var(--theme-accent-soft);
+    color: var(--theme-accent-text);
+  }
+
+  nav > button:focus-visible,
+  nav > a:focus-visible {
+    outline: 3px solid var(--theme-focus);
+  }
+
+  /* Small laptops: keep clear of the search field. */
+  @media (max-width: 71.99rem) {
+    nav {
+      gap: 0.25rem;
+    }
+
+    nav > button,
+    nav > a {
+      padding-inline: 0.625rem;
+    }
   }
 </style>

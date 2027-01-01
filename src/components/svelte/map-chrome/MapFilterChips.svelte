@@ -4,150 +4,93 @@
     scrollEdges,
     wheelToHorizontal,
   } from "@lib/h-scroll";
-  import ChevronDown from "@lucide/svelte/icons/chevron-down";
+  import { getAppData } from "@lib/context";
+  import { directoryCounts } from "@lib/directory-counts";
+  import { dormMatchesKind } from "@constants/building-types";
+  import {
+    activeMapFilter,
+    clearMapFilter,
+    MAP_FILTERS,
+    openMapFilter,
+  } from "@lib/map-filters";
+  import { mapOverlays } from "@lib/stores/map-overlays.svelte";
+  import { mapToolsStore, sidePanelStore } from "@lib/store.svelte";
+  import DesignIcon from "@ui/DesignIcon.svelte";
   import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
-  import BookText from "@lucide/svelte/icons/book-text";
-  import GraduationCap from "@lucide/svelte/icons/graduation-cap";
-  import MapPin from "@lucide/svelte/icons/map-pin";
-  import Phone from "@lucide/svelte/icons/phone";
-  import University from "@lucide/svelte/icons/university";
-  import Users from "@lucide/svelte/icons/users";
-  import { onMount } from "svelte";
-  import { openBrowseClasses, openCampusBrowse } from "@lib/browse-campus";
-  import type { CampusBrowseTab } from "@lib/browse-campus";
-  import { portal } from "@lib/portal";
-  import { registerEphemeralOverlayDismisser } from "@lib/overlay-stack";
-  import { campusTransit } from "../../../campus.config";
-  import {
-    jeepneyStore,
-    modalStore,
-    queryStore,
-    sidePanelStore,
-  } from "@lib/store.svelte";
 
-  import classBuildingsIcon from "../../../assets/icons/class-buildings.svg?url";
-  import dormsIcon from "../../../assets/icons/dorms.svg?url";
-  import unitsOfficesIcon from "../../../assets/icons/units-offices.svg?url";
-  import jeepneyIcon from "../../../assets/icons/jeepney.svg?url";
-  import storeIcon from "../../../assets/icons/store.svg?url";
-  import eventIcon from "../../../assets/icons/event.svg?url";
+  const appData = getAppData();
 
-  /** Top-row chips from the map chrome design. The row is full (AGENTS.md:
-   * past ~5 chips it clips), so Colleges, Student orgs, Classes and Emergency
-   * live in the More menu. Emergency opens the hotlines, not a list. */
-  type ChipId = CampusBrowseTab | "events" | "classes" | "emergency";
-
-  type Chip =
-    | { id: ChipId; label: string; iconUrl: string }
-    | { id: ChipId; label: string; LucideIcon: typeof GraduationCap };
-
-  // Ordered by how often a student needs them, like Google Maps' category
-  // row: where class is, where people live, where to eat or shop, how to get
-  // there. A phone shows the first three or four without scrolling.
-  const chips: Chip[] = [
-    { id: "buildings", label: "Class Buildings", iconUrl: classBuildingsIcon },
-    { id: "dorms", label: "Dorms", iconUrl: dormsIcon },
-    { id: "services", label: "Food & stores", iconUrl: storeIcon },
-    ...(campusTransit.enabled
-      ? [
-          {
-            id: "jeepney" as const,
-            label: campusTransit.label,
-            iconUrl: jeepneyIcon,
-          },
-        ]
-      : []),
-    { id: "events", label: "Events", iconUrl: eventIcon },
-    { id: "landmarks", label: "Landmarks", LucideIcon: MapPin },
-  ];
-
-  /** Useful, but rarely the first thing anyone looks for. */
-  const moreChips: Chip[] = [
-    { id: "colleges", label: "Colleges", LucideIcon: University },
-    { id: "organizations", label: "Student orgs", LucideIcon: Users },
-    { id: "classes", label: "Classes", LucideIcon: BookText },
-    { id: "divisions", label: "Divisions", LucideIcon: GraduationCap },
-    { id: "offices", label: "Units and offices", iconUrl: unitsOfficesIcon },
-    { id: "emergency", label: "Emergency", LucideIcon: Phone },
-  ];
-
-  let moreOpen = $state(false);
-  let moreButton = $state<HTMLButtonElement | null>(null);
-  let moreMenu = $state<HTMLDivElement | null>(null);
-  let morePosition = $state({ top: 0, left: 0 });
-
-  onMount(() => registerEphemeralOverlayDismisser(() => (moreOpen = false)));
-
-  function toggleMore() {
-    if (moreOpen) {
-      moreOpen = false;
-      return;
-    }
-    const rect = moreButton?.getBoundingClientRect();
-    if (rect) {
-      morePosition = {
-        top: rect.bottom + 6,
-        left: Math.max(8, Math.min(rect.left, window.innerWidth - 208)),
-      };
-    }
-    moreOpen = true;
-  }
-
-  $effect(() => {
-    if (moreOpen) moreMenu?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+  const active = $derived(activeMapFilter());
+  /** "Dorms, 5 of 14" once narrowed down, so the pins never look lost. */
+  const activeCount = $derived.by(() => {
+    if (!active) return "";
+    const data = appData();
+    const counts: Record<string, number | undefined> = directoryCounts(data);
+    const total = counts[active.id];
+    if (!total) return "";
+    if (active.id !== "dorms" || !sidePanelStore.dormKind) return `, ${total}`;
+    const shown = data.dorms?.filter((dorm) =>
+      dormMatchesKind(dorm, sidePanelStore.dormKind),
+    ).length;
+    return `, ${shown} of ${total}`;
   });
 
-  function onWindowPointerDown(event: PointerEvent) {
-    if (!moreOpen) return;
-    const target = event.target;
-    if (!(target instanceof Node)) return;
-    if (moreMenu?.contains(target) || moreButton?.contains(target)) return;
-    moreOpen = false;
-  }
+  // Whatever is still drawn without its panel: layers, a kept route, a tool.
+  const overlays = $derived(mapOverlays.stranded);
+  const layersOnly = $derived(overlays.every((o) => o.kind === "layer"));
+  const overlayIcons: Record<string, string> = {
+    "jeep-routes": "jeepney",
+    "transit-route": "jeepney",
+    "my-classes": "class",
+    "travel-time": "walk",
+    measure: "ruler",
+  };
+  const overlayChips = $derived(
+    overlays.length > 1 && layersOnly
+      ? [
+          {
+            id: "layers",
+            label: `${overlays.length} layers on`,
+            icon: "layers",
+            onclick: () => mapToolsStore.show("layers"),
+          },
+        ]
+      : overlays.map((overlay) => ({
+          id: overlay.id,
+          label: overlay.label(),
+          icon: overlayIcons[overlay.id] ?? "route",
+          onclick: () => overlay.reopen?.(),
+        })),
+  );
 
-  function onMenuKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
-      moreOpen = false;
-      moreButton?.focus();
+  /** What is on, each with its way back, and one way to clear it. */
+  const onChips = $derived(
+    active && active.id !== "explore"
+      ? [
+          {
+            id: active.id,
+            label: `${active.label}${activeCount}`,
+            icon: active.icon,
+            onclick: () => sidePanelStore.expand(),
+          },
+        ]
+      : active
+        ? []
+        : overlayChips,
+  );
+
+  function clear() {
+    if (active) {
+      clearMapFilter();
       return;
     }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    event.preventDefault();
-    const items = [
-      ...(moreMenu?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []),
-    ];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const next = (at + (event.key === "ArrowDown" ? 1 : -1) + items.length) %
-      items.length;
-    items[next]?.focus();
+    for (const overlay of overlays) overlay.clear();
   }
-
-  const activeMore = $derived(moreChips.find((chip) => chip.id === activeId));
 
   let scroller = $state<HTMLDivElement | null>(null);
   let canScrollMore = $state(false);
   let canScrollBack = $state(false);
-
-  const activeId = $derived.by((): ChipId | null => {
-    if (queryStore.category === "events") return "events";
-    if (queryStore.category !== "browse") return null;
-    const v = queryStore.queryValue;
-    if (
-      v === "buildings" ||
-      v === "colleges" ||
-      v === "organizations" ||
-      v === "dorms" ||
-      v === "divisions" ||
-      v === "offices" ||
-      v === "jeepney" ||
-      v === "landmarks" ||
-      v === "services"
-    ) {
-      return v;
-    }
-    return null;
-  });
 
   /** Visible width of the chip cut off at the left edge (0 if none). */
   let leftCutPx = $state(0);
@@ -175,6 +118,7 @@
   $effect(() => {
     const el = scroller;
     if (!el) return;
+    void onChips.length;
     syncScrollMore();
     const ro = new ResizeObserver(syncScrollMore);
     ro.observe(el);
@@ -184,36 +128,6 @@
       el.removeEventListener("scroll", syncScrollMore);
     };
   });
-
-  function handleChip(chip: Chip) {
-    const { id, label } = chip;
-    moreOpen = false;
-    if (id === "emergency") {
-      modalStore.openModal("hotlines");
-      return;
-    }
-    jeepneyStore.closeStop();
-    if (id === "classes") {
-      openBrowseClasses(queryStore, sidePanelStore);
-      return;
-    }
-    if (id === "events") {
-      queryStore.updateQuery({
-        category: "events",
-        type: "result",
-        value: "Campus events",
-      });
-      queryStore.inputValue = label;
-      sidePanelStore.expand();
-      return;
-    }
-    if (id === "jeepney") {
-      jeepneyStore.enableLayer();
-      openCampusBrowse(queryStore, sidePanelStore, "jeepney", label);
-      return;
-    }
-    openCampusBrowse(queryStore, sidePanelStore, id, label);
-  }
 
   /** Width of the faded edge (matches --fade-start / --fade-end). */
   const EDGE_PX = 24;
@@ -243,25 +157,6 @@
   }
 </script>
 
-{#snippet chipIcon(chip: Chip)}
-  {#if "LucideIcon" in chip}
-    <span class="map-filter-chips__icon" aria-hidden="true">
-      <chip.LucideIcon size={16} />
-    </span>
-  {:else}
-    <img
-      src={chip.iconUrl}
-      alt=""
-      width="16"
-      height="16"
-      class="map-filter-chips__icon"
-      decoding="async"
-    />
-  {/if}
-{/snippet}
-
-<svelte:window onpointerdown={onWindowPointerDown} />
-
 <div class="map-filter-chips" role="toolbar" aria-label="Map pin filters">
   {#if canScrollBack}
     <button
@@ -283,34 +178,54 @@
     style:--fade-clear={canScrollBack ? `${Math.max(14, leftCutPx)}px` : null}
     onwheel={onWheel}
   >
-    {#each chips as chip (chip.id)}
+    {#if onChips.length > 0}
+      {#each onChips as chip (chip.id)}
+        <button
+          type="button"
+          class="map-filter-chips__chip map-filter-chips__chip--active"
+          onclick={chip.onclick}
+        >
+          <DesignIcon name={chip.icon} size={18} />
+          {chip.label}
+        </button>
+      {/each}
+      <button type="button" class="map-filter-chips__chip" onclick={clear}>
+        <span class="map-filter-chips__icon">
+          <DesignIcon name="close" size={18} />
+        </span>
+        {!active && overlays.length > 1 ? "Clear all" : "Clear"}
+      </button>
+    {:else}
+      {#each MAP_FILTERS as chip (chip.id)}
+        <button
+          type="button"
+          class="map-filter-chips__chip"
+          class:map-filter-chips__chip--active={active?.id === chip.id}
+          aria-pressed={active?.id === chip.id}
+          onclick={() => openMapFilter(chip.id)}
+        >
+          <span class="map-filter-chips__icon">
+            <DesignIcon name={chip.icon} size={18} />
+          </span>
+          {chip.label}
+        </button>
+      {/each}
       <button
         type="button"
         class="map-filter-chips__chip"
-        class:map-filter-chips__chip--active={activeId === chip.id}
-        aria-pressed={activeId === chip.id}
-        onclick={() => handleChip(chip)}
+        class:map-filter-chips__chip--active={mapToolsStore.open &&
+          mapToolsStore.page === "more"}
+        data-more-filters
+        aria-haspopup="dialog"
+        aria-expanded={mapToolsStore.open && mapToolsStore.page === "more"}
+        onclick={() => mapToolsStore.toggle("more")}
       >
-        {@render chipIcon(chip)}
-        <span>{chip.label}</span>
+        <span class="map-filter-chips__icon">
+          <DesignIcon name="more" size={18} />
+        </span>
+        More
       </button>
-    {/each}
-    <button
-      type="button"
-      bind:this={moreButton}
-      class="map-filter-chips__chip"
-      class:map-filter-chips__chip--active={activeMore !== undefined}
-      aria-haspopup="menu"
-      aria-expanded={moreOpen}
-      aria-controls="map-filter-more-menu"
-      onclick={toggleMore}
-    >
-      {#if activeMore}
-        {@render chipIcon(activeMore)}
-      {/if}
-      <span>{activeMore?.label ?? "More"}</span>
-      <ChevronDown size={14} aria-hidden="true" />
-    </button>
+    {/if}
   </div>
 
   {#if canScrollMore}
@@ -325,80 +240,14 @@
   {/if}
 </div>
 
-{#if moreOpen}
-  <!-- Portaled: the chip row scrolls sideways, and overflow clipping would cut
-       a menu drawn inside it. -->
-  <div
-    bind:this={moreMenu}
-    id="map-filter-more-menu"
-    class="map-filter-more map-chrome-popover"
-    role="menu"
-    aria-label="More categories"
-    tabindex="-1"
-    style:top="{morePosition.top}px"
-    style:left="{morePosition.left}px"
-    use:portal
-    onkeydown={onMenuKeydown}
-  >
-    {#each moreChips as chip (chip.id)}
-      <button
-        type="button"
-        role="menuitem"
-        class="map-filter-more__item"
-        class:map-filter-more__item--active={activeId === chip.id}
-        onclick={() => handleChip(chip)}
-      >
-        {@render chipIcon(chip)}
-        {chip.label}
-      </button>
-    {/each}
-  </div>
-{/if}
-
 <style>
-  .map-filter-more {
-    position: fixed;
-    z-index: var(--z-chrome-popover, 17);
-    display: grid;
-    width: 12.5rem;
-    padding: 0.375rem;
-  }
-
-  .map-filter-more__item {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-height: 2.75rem;
-    padding: 0 0.5rem;
-    border: none;
-    border-radius: 0.5rem;
-    background: none;
-    color: var(--theme-text, hsl(0, 0%, 13%));
-    font: inherit;
-    font-size: 0.875rem;
-    font-weight: 600;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .map-filter-more__item:hover,
-  .map-filter-more__item:focus-visible {
-    background-color: var(--theme-accent-soft, hsl(5, 20%, 95%));
-    outline: none;
-  }
-
-  .map-filter-more__item--active {
-    color: var(--theme-accent-text, #8d1437);
-  }
-
   .map-filter-chips {
     pointer-events: auto;
     display: flex;
     align-items: center;
-    gap: var(--map-filter-gap, 0.375rem);
+    gap: 0.5rem;
     min-width: 0;
     max-width: 100%;
-    height: var(--map-search-pill-height, 2.25rem);
   }
 
   .map-filter-chips__scroll {
@@ -407,7 +256,7 @@
     display: flex;
     flex: 1 1 auto;
     align-items: center;
-    gap: var(--map-filter-gap, 0.375rem);
+    gap: 0.5rem;
     min-width: 0;
     overflow-x: auto;
     overscroll-behavior-x: contain;
@@ -418,8 +267,15 @@
     scroll-padding-inline: 1.5rem;
     /* overflow-x clips the other axis too: pad (and pull back) so the chip
        shadows are not shaved off at the top, bottom and ends. */
-    padding: 0.25rem;
-    margin: -0.25rem;
+    padding: 0.75rem;
+    margin: -0.75rem;
+  }
+
+  /* Tablets run the row to the screen's edge; nothing to pull back there. */
+  @media (min-width: 48rem) and (max-width: 63.99rem) {
+    .map-filter-chips__scroll {
+      margin-right: 0;
+    }
   }
 
   .map-filter-chips__chip {
@@ -455,30 +311,47 @@
     --fade-end: 1.5rem;
   }
 
-  .map-filter-chips__chip {
+  .map-filter-chips__chip,
+  .map-filter-chips__more {
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
+    justify-content: center;
     gap: 0.375rem;
-    height: var(--map-chip-height, 1.875rem);
-    margin: 0;
-    padding: 0 0.625rem;
-    border: none;
-    border-radius: 0.5rem;
-    background: var(--theme-surface, #fff);
-    color: var(--theme-text, #332529);
-    font: inherit;
-    font-size: 0.75rem;
-    line-height: 1;
-    white-space: nowrap;
-    box-shadow: var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2));
+    height: 2.75rem;
+    border-radius: var(--radius-full);
+    background: var(--theme-surface);
+    color: var(--theme-text);
+    box-shadow: var(--shadow-control);
     cursor: pointer;
   }
 
-  .map-filter-chips__chip--active {
-    box-shadow:
-      var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2)),
-      0 0 0 1px var(--theme-accent-text, #8d1437);
+  .map-filter-chips__chip {
+    padding: 0 0.875rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+
+  .map-filter-chips__more {
+    width: 2.75rem;
+  }
+
+  .map-filter-chips__chip:hover,
+  .map-filter-chips__more:hover {
+    background: var(--theme-soft);
+  }
+
+  .map-filter-chips__chip--active,
+  .map-filter-chips__chip--active:hover {
+    background: var(--theme-accent-fill);
+    color: #fff;
+  }
+
+  .map-filter-chips__chip:focus-visible,
+  .map-filter-chips__more:focus-visible {
+    outline: 3px solid var(--theme-focus);
   }
 
   .map-filter-chips__icon {
@@ -486,36 +359,24 @@
     flex-shrink: 0;
     align-items: center;
     justify-content: center;
-    width: 1rem;
-    height: 1rem;
+    width: 1.125rem;
+    height: 1.125rem;
+    color: var(--theme-accent-text);
   }
 
-  /* The chip SVGs are drawn in a fixed dark ink (#4a3d40), which vanishes on
-     the dark surface (the outline jeepney most of all). Flip them to a light
-     ink, keeping their cut-outs. */
-  :global(:root[data-theme="dark"]) img.map-filter-chips__icon {
-    filter: invert(0.9) hue-rotate(180deg);
+  /* A mouse needs the arrows; touch swipes the row off the edge. */
+  @media (hover: none) {
+    .map-filter-chips__more {
+      display: none;
+    }
+
+    .map-filter-chips__scroll {
+      mask-image: none;
+    }
   }
 
-  .map-filter-chips__icon :global(svg) {
-    width: 1rem;
-    height: 1rem;
+  .map-filter-chips__chip--active .map-filter-chips__icon {
+    color: inherit;
   }
 
-  .map-filter-chips__more {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    width: var(--map-chip-height, 1.875rem);
-    height: var(--map-chip-height, 1.875rem);
-    margin: 0;
-    padding: 0;
-    border: none;
-    border-radius: 999px;
-    background: var(--theme-surface, #fff);
-    color: var(--theme-text-muted, #8a8284);
-    box-shadow: var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2));
-    cursor: pointer;
-  }
 </style>

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { droppedPinStore } from "@lib/dropped-pin.svelte";
+  import DesignIcon from "@ui/DesignIcon.svelte";
   import { onMount } from "svelte";
   import { debounce } from "es-toolkit";
   import { fade } from "svelte/transition";
@@ -9,8 +11,10 @@
     adminAuthStore,
     directionsStore,
     editorChromeStore,
+    jeepneyStore,
     locationStore,
     mapEditStore,
+    mapToolsStore,
     modalStore,
     proposalsStore,
     queryStore,
@@ -20,8 +24,8 @@
   import Suggestions from "./Suggestions.svelte";
   import DirectionsRouteChips from "@ui/directions/DirectionsRouteChips.svelte";
   import NavigationBanner from "@ui/directions/NavigationBanner.svelte";
+  import LocationNotice from "@ui/LocationNotice.svelte";
   import MapFilterChips from "@ui/map-chrome/MapFilterChips.svelte";
-  import ActiveOverlayChips from "@ui/map-chrome/ActiveOverlayChips.svelte";
   import { observeBlockHeight } from "@lib/layout-css-vars";
   import { registerSearchFocus } from "@lib/search-focus";
   import { registerEphemeralOverlayDismisser } from "@lib/overlay-stack";
@@ -29,10 +33,9 @@
   import { replaceAppUrl } from "@lib/overlay-history";
   import { trackOverlay } from "@lib/track-overlay.svelte";
   import { dropdownFadeIn, dropdownFadeOut } from "@lib/motion";
+  import { LANDSCAPE_COMPACT_MEDIA } from "@lib/bottom-sheet-snap";
   import { MediaQuery } from "svelte/reactivity";
-  import SearchIcon from "@lucide/svelte/icons/search";
-  import MapPinPlus from "@lucide/svelte/icons/map-pin-plus";
-  import CornerUpRight from "@lucide/svelte/icons/corner-up-right";
+
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
 
   let searchElement = $state<HTMLInputElement | null>(null);
@@ -41,7 +44,7 @@
   let draftInput = $state("");
   let suggestionsRef = $state<ReturnType<typeof Suggestions> | null>(null);
   let searchFocused = $state(false);
-  const mobile = new MediaQuery("max-width:48rem");
+  const mobile = new MediaQuery("max-width: 47.99rem");
   const reducedMotion = new MediaQuery("(prefers-reduced-motion: reduce)");
 
   const appData = getAppData();
@@ -167,25 +170,36 @@
     replaceAppUrl((url) => withAppState(url, { q }));
   });
 
-  /**
-   * A phone place sheet carries its own X beside the name, so the search
-   * bar's "Close details" X (same action) and the filter chips step aside:
-   * two X's a few centimetres apart read as two different things, and the
-   * chips row was sliced under the sheet's edge.
-   */
-  const SHEET_CLOSE_CATEGORIES = new Set([
-    "building",
-    "dorm",
-    "place",
-    "room",
-    "organization",
-  ]);
+  // That X, or on a list its own, is the one close control.
   const sheetOwnsClose = $derived(
+    queryStore.ownsSheetHeader && !directionsStore.active,
+  );
+  const jeepList = $derived(
+    queryStore.category === "browse" &&
+      queryStore.queryValue === "jeepney" &&
+      jeepneyStore.selectedRouteId === null,
+  );
+  /** A map tool has the map to itself. */
+  const mapTool = $derived(
+    mapToolsStore.open &&
+      ["tools", "walking", "measure"].includes(mapToolsStore.page),
+  );
+  /** A filter's results card leaves the search and its chip in place. */
+  const filterOn = $derived(
+    queryStore.category === "events" ||
+      queryStore.category === "classes" ||
+      (queryStore.category === "browse" &&
+        (sidePanelStore.summary || jeepList)),
+  );
+  const web = new MediaQuery("min-width: 64rem");
+  const landscape = new MediaQuery(LANDSCAPE_COMPACT_MEDIA);
+  /** Phones give the map the strip above an open sheet. */
+  const hiddenBySheet = $derived(
     mobile.current &&
-      queryStore.type === "result" &&
-      queryStore.category !== null &&
-      SHEET_CLOSE_CATEGORIES.has(queryStore.category) &&
-      !directionsStore.active,
+      !landscape.current &&
+      (sheetOwnsClose || droppedPinStore.at !== null) &&
+      !filterOn &&
+      !searchFocused,
   );
 
   const clearSelectionLabel = $derived(
@@ -212,31 +226,22 @@
       : "Open editor tools",
   );
 
-  const showSearchDropdown = $derived(
-    chrome.showSearchSuggestions && searchFocused,
-  );
-
   const directionsSearchActive = $derived(
     directionsStore.active && !directionsStore.navigating,
   );
 
-  /**
-   * Home-screen Directions (GMaps' button in the search bar): start from
-   * the blue dot, or wait for it, and ask where to.
-   */
-  function openDirections() {
-    commitSearchInput.cancel();
-    const coords = locationStore.coords;
-    locationStore.requestLocation();
-    directionsStore.openEmpty(
-      coords
-        ? { lat: coords[1], lng: coords[0], label: YOUR_LOCATION_LABEL }
-        : null,
-    );
-  }
+  let directionsDraft = $state("");
+  const showSearchDropdown = $derived(
+    chrome.showSearchSuggestions &&
+      searchFocused &&
+      // Beside the From / To card, the choices below answer an empty field.
+      !(directionsSearchActive && !mobile.current && directionsDraft.trim() === ""),
+  );
+
 
   /** Typing in the From / To fields drives the same place search. */
   function handleDirectionsSearchInput(value: string) {
+    directionsDraft = value;
     if (queryStore.type === "result" || queryStore.category !== null) {
       queryStore.exitResultMode();
     }
@@ -257,6 +262,7 @@
   class:mobile-shell={mobile.current}
   class:search-input-focused={searchFocused}
   class:search-mobile-active={mobileSearchActive}
+  class:hidden-by-sheet={hiddenBySheet}
   class:search-suggestions-open={showSearchDropdown}
   class:search-query-active={draftInput.trim() !== ""}
 >
@@ -276,13 +282,14 @@
           <!-- One set of controls: the From / To fields replace the search
                bar (and its leftover query) while directions are open. -->
           <DirectionsRouteChips
-            searching={searchFocused}
+            searching={searchFocused && mobile.current}
             onSearchFocus={() => (searchFocused = true)}
             onSearchBlur={() => (searchFocused = false)}
             onSearchInput={handleDirectionsSearchInput}
             onDismissSearch={dismissMobileSearch}
           />
-        {:else}
+        {/if}
+        {#if !directionsSearchActive || web.current}
         <div class="map-search-chrome__bar-row">
           {#if mobile.current}
             <button
@@ -306,7 +313,7 @@
                 class:search-icon--hidden={mobileSearchActive}
                 aria-hidden="true"
               >
-                <SearchIcon size={20} />
+                <DesignIcon name="search" />
               </span>
               <label class="sr-only" for="search">Search campus</label>
               <input
@@ -315,7 +322,7 @@
                 enterkeyhint="search"
                 id="search"
                 autocomplete="off"
-                value={draftInput}
+                value={directionsSearchActive ? "" : draftInput}
                 bind:this={searchElement}
                 oninput={handleInput}
                 onkeydown={handleKeydown}
@@ -334,9 +341,9 @@
                 aria-controls="search-suggestions"
                 aria-autocomplete="list"
                 aria-haspopup="listbox"
-                placeholder="ex. Institute of Computer Science"
+                placeholder="Search a room, building or class"
               />
-              {#if (draftInput !== "" || queryStore.category !== null) && !sheetOwnsClose}
+              {#if !directionsSearchActive && (draftInput !== "" || queryStore.category !== null) && !sheetOwnsClose}
                 <!-- While typing in the overlay the X clears the text; it used to
                      collapse to 0px there, leaving no way to clear. -->
                 <button
@@ -370,35 +377,10 @@
                   >
                 </button>
               {/if}
-              {#if draftInput === "" && queryStore.category === null}
-                <button
-                  type="button"
-                  class="map-search-chrome__directions"
-                  class:map-search-chrome__directions--hidden={mobileSearchActive}
-                  aria-label="Directions"
-                  title="Directions"
-                  tabindex={mobileSearchActive ? -1 : 0}
-                  onmousedown={(event) => event.preventDefault()}
-                  onclick={openDirections}
-                >
-                  <CornerUpRight size={18} aria-hidden="true" />
-                </button>
-              {/if}
-              {#if !mobile.current}
-                <button
-                  type="button"
-                  class="map-search-chrome__add"
-                  aria-label="Add something to the map"
-                  onclick={() => editorChromeStore.openAdditionModal()}
-                >
-                  <MapPinPlus size={14} aria-hidden="true" />
-                  <span>Add</span>
-                </button>
-              {/if}
             </div>
           </div>
 
-          {#if !mobile.current && !searchFocused}
+          {#if !mobile.current && !searchFocused && !directionsSearchActive && !mapTool && !(sheetOwnsClose && !filterOn && (queryStore.category !== "browse" || queryStore.queryValue === "jeepney"))}
             <MapFilterChips />
           {/if}
 
@@ -428,14 +410,11 @@
         {/if}
       </div>
 
-      {#if mobile.current && !searchFocused && !directionsSearchActive && !sheetOwnsClose}
+      {#if mobile.current && !searchFocused && !directionsSearchActive && (!sheetOwnsClose || (filterOn && !jeepList))}
         <div class="map-search-chrome__mobile-chips">
           <MapFilterChips />
         </div>
-      {/if}
-
-      {#if !searchFocused && !directionsSearchActive}
-        <ActiveOverlayChips />
+        <LocationNotice />
       {/if}
 
       {#if showSearchDropdown}
@@ -475,7 +454,6 @@
 
   .search-root {
     display: contents;
-    margin-top:.25rem;
   }
 
   .search-root.mobile-shell {
@@ -516,7 +494,7 @@
     min-height: 0;
     box-sizing: border-box;
     margin: 0;
-    padding: var(--staging-banner-gap, 0.5rem)
+    padding: max(1rem, var(--staging-banner-gap, 0.5rem))
       max(1rem, env(safe-area-inset-right, 0px))
       0.5rem
       max(1rem, env(safe-area-inset-left, 0px));
@@ -595,45 +573,6 @@
     min-width: 0;
   }
 
-  .search-root.mobile-shell
-    .map-search-chrome--mobile-redesign
-    .map-search-chrome__pill {
-    box-sizing: border-box;
-    width: 100%;
-    min-height: 3rem;
-    gap: 0.6rem;
-    padding: 0.75rem 1rem;
-    border: 1.5px solid transparent;
-    border-radius: 999px;
-    background: var(--theme-surface, #fff);
-    box-shadow: var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2));
-    transition:
-      border-color var(--motion-duration-micro, 200ms) ease,
-      box-shadow var(--motion-duration-micro, 200ms) ease,
-      min-height var(--motion-duration-micro, 200ms) ease,
-      padding var(--motion-duration-micro, 200ms) ease,
-      gap var(--motion-duration-micro, 200ms) ease;
-  }
-
-  .search-root.mobile-shell
-    .map-search-chrome--mobile-redesign
-    .map-search-chrome__pill
-    input {
-    font-size: 0.875rem;
-    font-weight: 500;
-    color: var(--theme-text, #111);
-    transition: font-size var(--motion-duration-micro, 200ms) ease;
-  }
-
-  .search-root.mobile-shell
-    .map-search-chrome--mobile-redesign
-    .map-search-chrome__pill
-    input::placeholder {
-    color: var(--theme-text-faint, #bcbcc8);
-    font-weight: 500;
-    opacity: 1;
-  }
-
   .search-root.mobile-shell .search-icon {
     display: inline-flex;
     flex: 0 0 auto;
@@ -678,12 +617,6 @@
     width: 100%;
   }
 
-  .search-root.mobile-shell
-    .map-search-chrome--mobile-redesign
-    :global(.map-filter-chips) {
-    height: auto;
-  }
-
   /* Phones: an edge-to-edge strip you swipe, like native map apps. Chips
      run under the screen edge (where a cut-off chip reads as "more") instead
      of stopping beside arrow buttons that left half-chips and uneven gaps. */
@@ -700,20 +633,6 @@
     .map-search-chrome--mobile-redesign
     :global(.map-filter-chips__more) {
     display: none;
-  }
-
-  .search-root.mobile-shell
-    .map-search-chrome--mobile-redesign
-    :global(.map-filter-chips__chip) {
-    /* 44px touch target. This rule outranks the chip component's own
-       `height: var(--map-chip-height)`, so setting that token alone does
-       nothing here: the mobile shell hardcoded 2.125rem (34px) and won on
-       specificity. These chips are the only route to browse on mobile since
-       the rail was retired, so they are worth the height. */
-    height: 2.75rem;
-    padding: 0 0.7rem;
-    border-radius: 999px;
-    font-size: 0.8125rem;
   }
 
   .search-root.mobile-shell
@@ -753,20 +672,6 @@
   .search-root.mobile-shell.search-mobile-active
     .map-search-chrome__bar-row {
     gap: 0;
-  }
-
-  .search-root.mobile-shell.search-mobile-active .map-search-chrome__pill {
-    min-height: 2.75rem;
-    padding: 0.625rem 1rem;
-    border-color: var(--theme-accent-text, #d34825);
-    box-shadow: none;
-  }
-
-  .search-root.mobile-shell.search-mobile-active
-    .map-search-chrome__pill
-    input {
-    min-width: 0;
-    font-size: 0.9375rem;
   }
 
   .search-root.mobile-shell.search-mobile-active
@@ -931,6 +836,7 @@
   }
 
   .search-icon {
+    display: inline-flex;
     flex: 0 0 auto;
     color: var(--theme-text, hsl(0, 0%, 28%));
   }
@@ -1180,143 +1086,11 @@
 
   .search-root:not(.mobile-shell)
     .map-search-chrome--redesign
-    .map-search-chrome__pill-wrap {
-    flex: 0 0 var(--map-search-width, 26rem);
-    width: var(--map-search-width, 26rem);
-    max-width: min(28rem, 42vw);
-    min-width: 14rem;
-  }
-
-  /* Figma: Add lives inside the search pill (pink wash). */
-  .map-search-chrome__add {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    gap: 0.3rem;
-    height: 1.875rem;
-    margin: 0 0 0 0.25rem;
-    padding: 0 0.65rem;
-    border: none;
-    border-radius: 999px;
-    background: var(--theme-accent-soft, #feeaea);
-    color: var(--theme-accent-text, #8d1437);
-    font: inherit;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
-    box-shadow: none;
-    cursor: pointer;
-  }
-
-  /* The redesign pill is a fixed 2.375rem tall; the default 1.875rem chip plus
-     the pill's 0.35rem vertical padding overflows it (chip protruded below the
-     search bar). Fit the chip inside the pill on the desktop shell. */
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
-    .map-search-chrome__add {
-    height: 1.625rem;
-    align-self: center;
-  }
-
-  .map-search-chrome__add:hover,
-  .map-search-chrome__add:focus-visible {
-    background: var(--theme-accent-soft, #fcdada);
-  }
-
-  /* GMaps-style Directions button at the right of the search bar. */
-  .map-search-chrome__directions {
-    display: inline-flex;
-    flex: 0 0 auto;
-    align-items: center;
-    justify-content: center;
-    /* A full 44px touch target; the negative margin keeps the pill height. */
-    width: 2.75rem;
-    height: 2.75rem;
-    margin-block: -0.5rem;
-    padding: 0;
-    border: none;
-    border-radius: 999px;
-    background: var(--color-brand, var(--theme-accent-fill, #8d1437));
-    color: #fff;
-    cursor: pointer;
-  }
-
-  .map-search-chrome__directions:hover,
-  .map-search-chrome__directions:focus-visible {
-    background: var(--theme-accent-fill, #7a1130);
-  }
-
-  .map-search-chrome__directions--hidden {
-    display: none;
-  }
-
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
-    .map-search-chrome__directions {
-    width: 1.75rem;
-    height: 1.75rem;
-    margin-block: 0;
-  }
-
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
-    .map-search-chrome__pill {
-    box-sizing: border-box;
-    width: 100%;
-    height: var(--map-search-pill-height, 2.375rem);
-    min-height: var(--map-search-pill-height, 2.375rem);
-    gap: 0.55rem;
-    padding: 0.35rem 0.4rem 0.35rem 0.95rem;
-    border: none;
-    border-radius: 999px;
-    background: var(--theme-surface, #fff);
-    box-shadow: var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2));
-  }
-
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
-    .map-search-chrome__pill
-    :global(.search-icon) {
-    flex-shrink: 0;
-    color: var(--theme-text, #332529);
-  }
-
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
-    .map-search-chrome__pill
-    :global(.search-icon svg) {
-    width: 1rem;
-    height: 1rem;
-  }
-
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
-    .map-search-chrome__pill
-    input {
-    font-family: Figtree, system-ui, sans-serif;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    line-height: 1.2;
-    color: var(--theme-text, #000);
-  }
-
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
     .map-search-chrome__pill
     .clear-btn
     svg {
     width: 0.875rem;
     height: 0.875rem;
-  }
-
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
-    .map-search-chrome__pill
-    input::placeholder {
-    color: var(--theme-text-faint, #bcbcc8);
-    font-weight: 600;
-    opacity: 1;
   }
 
   .search-root:not(.mobile-shell)
@@ -1387,61 +1161,93 @@
     color: var(--theme-text-muted, #8a8a98);
   }
 
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
-    :global(.map-filter-chips) {
-    flex: 1 1 auto;
-    width: auto;
-    /* Cap width so the inner scroller can overflow-x instead of clipping. */
-    max-width: 100%;
-    min-width: 0;
-    height: var(--map-search-pill-height, 2.375rem);
-  }
-
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
-    :global(.map-filter-chips__chip) {
-    height: var(--map-chip-height, 2rem);
-    border-radius: 999px;
-    font-size: 0.8125rem;
-    padding: 0 0.75rem;
-  }
-
-  .search-root:not(.mobile-shell)
-    .map-search-chrome--redesign
-    :global(.map-filter-chips__more) {
-    width: var(--map-chip-height, 2rem);
-    height: var(--map-chip-height, 2rem);
-    border-radius: 999px;
-  }
-
   .search-root:not(.mobile-shell) .search-shell-main {
-    width: min(100%, calc(100vw - 2rem));
+    width: var(--map-search-width);
     max-width: none;
   }
 
-  /* Narrow desktop: chips under Search + Add. */
-  @media (max-width: 64rem) {
-    .search-root:not(.mobile-shell)
-      .map-search-chrome--redesign
-      .map-search-chrome__bar-row {
-      flex-wrap: wrap;
-    }
+  .search-root.mobile-shell.hidden-by-sheet .search-shell-main {
+    display: none;
+  }
 
-    .search-root:not(.mobile-shell)
-      .map-search-chrome--redesign
-      .map-search-chrome__pill-wrap {
-      flex: 1 1 auto;
-      width: auto;
+  /* One search field everywhere: 48px tall, 20px icon, 16px text. */
+  .map-search-chrome .map-search-chrome__pill {
+    box-sizing: border-box;
+    width: 100%;
+    height: 3rem;
+    min-height: 3rem;
+    gap: 0.625rem;
+    padding: 0 1rem;
+    border: none;
+    border-radius: var(--radius-full);
+    background: var(--theme-surface);
+    box-shadow: var(--shadow-control);
+  }
+
+  .map-search-chrome .map-search-chrome__pill:focus-within {
+    box-shadow: 0 0 0 2px var(--theme-focus);
+  }
+
+  .map-search-chrome .map-search-chrome__pill input#search {
+    min-width: 0;
+    font-size: 1rem;
+    font-weight: 400;
+    line-height: 1.4;
+  }
+
+  .map-search-chrome .map-search-chrome__pill input#search::placeholder {
+    color: var(--theme-text-muted);
+    font-weight: 400;
+  }
+
+  .map-search-chrome .search-icon {
+    color: var(--theme-accent-text);
+  }
+
+  .search-root.mobile-shell.search-input-focused .search-shell-main {
+    background: var(--theme-page);
+  }
+
+  /* Tablet: filters start right of the 340px search field and run off the
+     edge. They sit outside its column, so they are placed on the screen. */
+  .search-root:not(.mobile-shell) :global(.map-filter-chips) {
+    position: fixed;
+    top: calc(var(--staging-banner-height, 0px) + 1.25rem);
+    right: 0;
+    left: 23.25rem;
+  }
+
+  /* Web: the field moves into the top bar, filters stay on the map. */
+  @media (min-width: 64rem) {
+    .search-root:not(.mobile-shell) .map-search-chrome__pill-wrap {
+      position: fixed;
+      top: calc(var(--staging-banner-height, 0px) + 0.71875rem);
+      left: 1.5rem;
+      z-index: 1;
+      width: var(--map-search-width);
       max-width: none;
-      min-width: 12rem;
     }
 
-    .search-root:not(.mobile-shell)
-      .map-search-chrome--redesign
-      :global(.map-filter-chips) {
-      flex: 1 1 100%;
-      order: 3;
+    .search-root:not(.mobile-shell) .map-search-chrome__pill {
+      background: var(--theme-soft);
+      box-shadow: none;
+    }
+
+    .search-root:not(.mobile-shell) :global(.map-filter-chips) {
+      top: calc(
+        var(--staging-banner-height, 0px) + var(--desktop-top-bar-height) +
+          1.5rem
+      );
+      right: 1.5rem;
+      left: 27.75rem;
+    }
+
+    .search-root:not(.mobile-shell) .map-search-chrome__editor-btn {
+      position: fixed;
+      top: calc(var(--staging-banner-height, 0px) + 0.84375rem);
+      left: 27.25rem;
+      /* Over the top bar it sits in, like the search field. */
+      z-index: 1;
     }
   }
 </style>

@@ -131,7 +131,7 @@ describe("app overlays: clear rules and ownership", () => {
     locationStore.clearRouteWaypoints();
     travelTimeStore.disable();
     measureRouteStore.disable();
-    mapViewStore.eventsOnly = false;
+    mapViewStore.highlightMyBuildings = false;
     mapToolsStore.close();
     queryStore.clearQuery();
     sidePanelStore.closePanel();
@@ -196,30 +196,35 @@ describe("app overlays: clear rules and ownership", () => {
     expect(locationStore.routeWaypoints).toBeNull();
   });
 
-  test("tools are stranded while a sheet covers their card", () => {
+  test("a tool belongs to its own page of the map panel", () => {
     travelTimeStore.enable();
+    mapToolsStore.show("walking");
     const overlay = byId("travel-time");
     expect(overlay.ownerOpen()).toBe(true);
-    sidePanelStore.setMobileSheetSnap("peek");
+    mapToolsStore.show("layers");
     expect(overlay.ownerOpen()).toBe(false);
+    overlay.reopen?.();
+    expect(mapToolsStore.page).toBe("walking");
     overlay.clear();
     expect(travelTimeStore.active).toBe(false);
+    mapToolsStore.close();
+  });
 
+  test("walking time and measuring take turns", () => {
+    travelTimeStore.enable();
     measureRouteStore.enable();
-    expect(byId("measure").ownerOpen()).toBe(false);
+    expect(travelTimeStore.active).toBe(false);
     byId("measure").clear();
     expect(measureRouteStore.active).toBe(false);
   });
 
-  test("Events only belongs to Layers", () => {
-    mapViewStore.toggleEventsOnly();
-    const overlay = byId("events-only");
-    mapToolsStore.toggle();
-    expect(overlay.ownerOpen()).toBe(true);
-    mapToolsStore.close();
+  test("My classes stays on until its chip clears it", () => {
+    mapViewStore.toggleHighlightMyBuildings();
+    const overlay = byId("my-classes");
+    expect(overlay.isActive()).toBe(true);
     expect(overlay.ownerOpen()).toBe(false);
     overlay.clear();
-    expect(mapViewStore.eventsOnly).toBe(false);
+    expect(mapViewStore.highlightMyBuildings).toBe(false);
   });
 
   test("mapIsBare is false while any sheet, list or screen is up", () => {

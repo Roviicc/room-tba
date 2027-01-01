@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { droppedPinStore } from "@lib/dropped-pin.svelte";
   import { onMount } from "svelte";
   import "@lib/maplibre-worker";
   import type { InitialSearchState } from "@lib/app-data";
@@ -8,6 +9,7 @@
   import {
     modalStore,
     queryStore,
+    directionsStore,
     sidePanelStore,
     locationStore,
     toastStore,
@@ -15,9 +17,9 @@
     adminAuthStore,
     mapEditStore,
     mapToolsStore,
-    mapViewStore,
-    travelTimeStore,
     measureRouteStore,
+    travelTimeStore,
+    mapViewStore,
     editorChromeStore,
     jeepneyStore,
     appBootstrapStore,
@@ -36,11 +38,9 @@
   import MainControls from "@ui/controls/MainControls.svelte";
   import Map from "@ui/Map.svelte";
   import MapAttribution from "@ui/MapAttribution.svelte";
-  import MeasureRoutePanel from "@ui/MeasureRoutePanel.svelte";
   import CameraDebugHud from "@ui/CameraDebugHud.svelte";
   import MapContextMenu from "@ui/map-chrome/MapContextMenu.svelte";
   import MakilingTrailLayer from "@ui/map/MakilingTrailLayer.svelte";
-  import TravelTimeLegend from "@ui/TravelTimeLegend.svelte";
   import Toast from "@ui/Toast.svelte";
   import ContributionRewardWatcher from "@ui/status-bar/ContributionRewardWatcher.svelte";
   import Building3DViewer from "@ui/Building3DViewer.svelte";
@@ -74,6 +74,7 @@
   import { friendsCodeFromPath } from "@lib/entity-url-sync";
   import CampusLoadProgress from "./CampusLoadProgress.svelte";
   import OfflineBanner from "./OfflineBanner.svelte";
+  import MapHome from "./MapHome.svelte";
   import FirstRunTips from "./FirstRunTips.svelte";
   import StagingBanner from "./StagingBanner.svelte";
   import AnnouncementBar from "./AnnouncementBar.svelte";
@@ -82,6 +83,8 @@
   import MapControlsStack from "./map-chrome/MapControlsStack.svelte";
   import MapToolsFlyout from "./MapToolsFlyout.svelte";
   import MobileBottomNav from "./map-chrome/MobileBottomNav.svelte";
+  import { LANDSCAPE_COMPACT_MEDIA } from "@lib/bottom-sheet-snap";
+  import DesignIcon from "./DesignIcon.svelte";
   import { MediaQuery } from "svelte/reactivity";
   import type { RecentSearch } from "@lib/types";
   import { setLiveClasses } from "@lib/amis/live-classes";
@@ -95,7 +98,41 @@
     openCalendar?: boolean;
   };
 
-  const mobile = new MediaQuery("max-width:48rem");
+  const mobile = new MediaQuery("max-width: 47.99rem");
+  const landscape = new MediaQuery(LANDSCAPE_COMPACT_MEDIA);
+  /** A phone's place sheet: the map above it keeps only Back and Layers. */
+  const placeSheetOpen = $derived(
+    mobile.current &&
+      !landscape.current &&
+      !directionsStore.active &&
+      (droppedPinStore.at !== null ||
+        (queryStore.ownsSheetHeader &&
+          !["browse", "class", "classes", "events"].includes(queryStore.category ?? ""))),
+  );
+  /** A jeepney route or stop: Back climbs out one page at a time. */
+  const jeepPageOpen = $derived(
+    mobile.current &&
+      !landscape.current &&
+      !directionsStore.active &&
+      (jeepneyStore.selectedStopIndex !== null ||
+        (jeepneyStore.selectedRouteId !== null &&
+          queryStore.category === "browse" &&
+          queryStore.queryValue === "jeepney")),
+  );
+  function jeepBack() {
+    if (jeepneyStore.selectedStopIndex !== null) jeepneyStore.closeStop();
+    else if (jeepneyStore.allStops) jeepneyStore.allStops = false;
+    else jeepneyStore.clearRoute();
+  }
+  /** Map tools on a phone take the sheet, so they leave Back and Layers too. */
+  const toolsOpen = $derived(
+    mobile.current &&
+      !landscape.current &&
+      mapToolsStore.open &&
+      ["tools", "camera", "walking", "measure"].includes(mapToolsStore.page),
+  );
+  /** Web: top bar. Tablets keep the phone's bottom nav beside a side card. */
+  const web = new MediaQuery("min-width: 64rem");
   const {
     initialSearch,
     suppressLandingModal: suppressLandingModalProp = false,
@@ -373,6 +410,7 @@
   });
 
   let landingModalAutoOpenConsumed = $state(false);
+  let overviewHeight = $state(0);
   let firstRunTipsOpen = $state(false);
 
   // First run gets a light tip card over a usable map, not the full welcome
@@ -433,7 +471,7 @@
     const el = mapToolsStackEl;
     if (!el) return;
     return observeBlockHeight(el, "--map-tools-block-height", {
-      shouldSkip: () => window.matchMedia("(max-width: 48rem)").matches,
+      shouldSkip: () => window.matchMedia("(max-width: 47.99rem)").matches,
       skipValue: "0px",
     });
   });
@@ -538,6 +576,7 @@
 
 <div
   class="app-layout"
+  style:--overview-height={`${overviewHeight}px`}
   class:edit-mode={mapEditStore.enabled}
   class:redesign-desktop={!mobile.current}
 >
@@ -548,13 +587,21 @@
     <AnnouncementBar />
   </div>
   <div class="ui-layer">
-    {#if !mobile.current}
+    {#if web.current}
       <DesktopTopBar />
     {/if}
     {#if ["map", "contributors", "settings"].includes(sidebarStore.panelOpen)}
       {#if mobile.current}
         <div
           class="mobile-map-controls"
+          class:mobile-map-controls--place={placeSheetOpen || toolsOpen || jeepPageOpen}
+          class:mobile-map-controls--trip={directionsStore.navigating ||
+            directionsStore.pickingOnMap ||
+            queryStore.category === "events" ||
+            queryStore.category === "classes" ||
+            (queryStore.category === "browse" &&
+              (sidePanelStore.summary ||
+                (queryStore.queryValue === "jeepney" && !jeepPageOpen)))}
           class:mobile-map-controls--above-sheet={sidePanelStore.mobileSheetSnap ===
             "peek"}
           class:mobile-map-controls--sheet-open={sidePanelStore.mobileSheetSnap ===
@@ -563,42 +610,74 @@
           aria-hidden={sidePanelStore.mobileSheetSnap === "expanded"}
         >
           <MapToolsFlyout />
-          <MapControlsStack hideCompass />
+          <MapControlsStack />
         </div>
+        {#if toolsOpen}
+          <button
+            type="button"
+            class="map-back"
+            aria-label="Back"
+            onclick={() => {
+              // Out of a tool ends it, like its X.
+              travelTimeStore.disable();
+              measureRouteStore.disable();
+              mapToolsStore.show(
+                mapToolsStore.page === "tools" ? "layers" : "tools",
+              );
+            }}
+          >
+            <DesignIcon name="back" size={22} />
+          </button>
+        {:else if jeepPageOpen}
+          <button
+            type="button"
+            class="map-back"
+            aria-label="Back"
+            onclick={jeepBack}
+          >
+            <DesignIcon name="back" size={22} />
+          </button>
+        {:else if placeSheetOpen}
+          <button
+            type="button"
+            class="map-back"
+            aria-label={sidePanelStore.back
+              ? `Back to ${sidePanelStore.back.label}`
+              : "Back to the map"}
+            onclick={() => {
+              if (sidePanelStore.back) {
+                sidePanelStore.back.onclick();
+                return;
+              }
+              queryStore.clearQuery();
+              sidePanelStore.closePanel();
+            }}
+          >
+            <DesignIcon name="back" size={22} />
+          </button>
+        {/if}
       {:else}
         <div class="desktop-map-controls" bind:this={mapToolsStackEl}>
           <MapToolsFlyout />
           <MapControlsStack />
         </div>
       {/if}
-      {#if !mobile.current}
-        <div class="map-attrib-corner">
-          <MapAttribution />
-        </div>
-      {/if}
+      <div
+        class="map-attrib-corner"
+        style:bottom={mobile.current && sidePanelStore.mobileSheetTop > 0
+          ? `calc(100dvh - ${sidePanelStore.mobileSheetTop}px)`
+          : undefined}
+      >
+        <MapAttribution />
+      </div>
       <MapContextMenu />
       <MakilingTrailLayer />
       <div class="inner-layer">
         <MainControls />
         <div class="bottom-band">
-        <!-- One slot for every map panel: they stack in a column above the
-             bottom nav (or the desktop attribution) and scroll together
-             when they outgrow the space, instead of overlapping. A sheet
-             covers the tool cards: the active-overlays chip bar stands in
-             for them until it closes. -->
-        {#if ((travelTimeStore.active || measureRouteStore.active) && sidePanelStore.mobileSheetSnap === "closed") || (debugMode && mapViewStore.cameraDebug)}
+        {#if debugMode && mapViewStore.cameraDebug}
           <div class="map-panel-slot" role="group" aria-label="Map panels">
-            {#if sidePanelStore.mobileSheetSnap === "closed"}
-              {#if travelTimeStore.active}
-                <TravelTimeLegend />
-              {/if}
-              {#if measureRouteStore.active}
-                <MeasureRoutePanel />
-              {/if}
-            {/if}
-            {#if debugMode && mapViewStore.cameraDebug}
-              <CameraDebugHud />
-            {/if}
+            <CameraDebugHud />
           </div>
         {/if}
         </div>
@@ -614,7 +693,7 @@
     {:else if sidebarStore.panelOpen === "calendar"}
       <AcademicCalendarScreen />
     {/if}
-    {#if mobile.current}
+    {#if !web.current}
       <div class="mobile-bottom-nav-slot" bind:this={bottomChromeEl}>
         <MobileBottomNav />
       </div>
@@ -637,14 +716,24 @@
   {#if sidebarStore.panelOpen === "map"}
     <!-- Steps aside while a sheet or form is up instead of covering it; it
          returns when the map is idle again until "Got it". -->
-    {#if firstRunTipsOpen && !modalStore.open && !sidePanelStore.active && !editorChromeStore.additionModalOpen}
-      <FirstRunTips
-        ondismiss={dismissFirstRunTips}
-        onguide={() => {
-          dismissFirstRunTips();
-          modalStore.openModal("landing");
-        }}
-      />
+    {#if !modalStore.open &&
+      !sidePanelStore.active &&
+      !editorChromeStore.additionModalOpen &&
+      !mapEditStore.enabled &&
+      !directionsStore.active &&
+      !queryStore.category &&
+      !queryStore.inputValue}
+      {#if !firstRunTipsOpen}
+        <MapHome bind:height={overviewHeight} />
+      {:else}
+        <FirstRunTips bind:height={overviewHeight}
+          ondismiss={dismissFirstRunTips}
+          onguide={() => {
+            dismissFirstRunTips();
+            modalStore.openModal("landing");
+          }}
+        />
+      {/if}
     {/if}
   {/if}
   <Modal />
@@ -1002,7 +1091,7 @@
     max-width: 100%;
   }
 
-  @media (max-width: 48rem) {
+  @media (max-width: 47.99rem) {
     .map-panel-slot {
       --map-panel-slot-bottom: calc(
         var(--mobile-bottom-nav-height, 4.5rem) + 0.5rem
@@ -1092,24 +1181,28 @@
   }
 
   .app-layout.redesign-desktop {
-    /* Fluid desktop chrome — Figma 1512 is the ceiling, not a fixed layout. */
-    --desktop-top-bar-height: clamp(3rem, 5.5vh, 3.5625rem);
-    --map-search-width: clamp(18rem, 28vw, 26rem);
-    --map-search-pill-height: 2.375rem;
-    --map-chip-height: 2rem;
-    --map-search-chrome-width: clamp(18rem, 26vw, 22.5rem);
-    --map-filter-gap: 0.375rem;
-    /* Figma: locate/2D square; compass larger circle; zoom width=square, height≈2.2× */
-    --map-ctrl-size: 2.25rem;
-    --map-ctrl-compass: 3.25rem;
-    --map-ctrl-zoom-h: 4.875rem;
+    /* Tablet first: a 340px column beside the map, 20px from the edge. */
+    --desktop-top-bar-height: 0px;
+    --map-edge: 1.25rem;
+    --map-search-width: 21.25rem;
+    --map-search-chrome-width: var(--map-search-width);
+    --map-chip-height: 2.75rem;
     /* Side panel matches search / chip floating cards. */
     --map-chrome-surface: var(--theme-surface, #fff);
     --map-chrome-panel-bg: var(--theme-surface, #fff);
     --map-chrome-border: var(--theme-border, #e8e4e5);
     --map-chrome-panel-accent-border: transparent;
     --map-chrome-panel-shadow: var(--shadow-results, 0 2px 6px rgb(36 37 46 / 0.2));
-    --map-chrome-radius: 0.75rem;
+    --map-chrome-radius: var(--radius-2xl);
+  }
+
+  /* Web: top bar, and a 400px column 24px from the edge. */
+  @media (min-width: 64rem) {
+    .app-layout.redesign-desktop {
+      --desktop-top-bar-height: 4.5rem;
+      --map-edge: 1.5rem;
+      --map-search-width: 25rem;
+    }
   }
 
   /* Compact panel chrome: Close + action chips like filter chips. */
@@ -1162,11 +1255,11 @@
   }
 
   .app-layout.redesign-desktop
-    :global(.drawer-card .map-chrome-action-chip),
+    :global(.drawer-card .map-chrome-action-chip:not(.place-sheet-header__actions *)),
   .app-layout.redesign-desktop
-    :global(.drawer-card .map-chrome-action-chip--toolbar),
+    :global(.drawer-card .map-chrome-action-chip--toolbar:not(.place-sheet-header__actions *)),
   .app-layout.redesign-desktop
-    :global(.drawer-card .editor-toggle--toolbar) {
+    :global(.drawer-card .editor-toggle--toolbar:not(.place-sheet-header__actions *)) {
     min-height: var(--map-chip-height, 1.875rem);
     padding: 0.25rem 0.5rem;
     border: none;
@@ -1179,11 +1272,11 @@
   }
 
   .app-layout.redesign-desktop
-    :global(.drawer-card .map-chrome-action-chip:hover:not(:disabled)),
+    :global(.drawer-card .map-chrome-action-chip:not(.place-sheet-header__actions *):hover:not(:disabled)),
   .app-layout.redesign-desktop
-    :global(.drawer-card .map-chrome-action-chip--toolbar:hover:not(:disabled)),
+    :global(.drawer-card .map-chrome-action-chip--toolbar:not(.place-sheet-header__actions *):hover:not(:disabled)),
   .app-layout.redesign-desktop
-    :global(.drawer-card .editor-toggle--toolbar:hover) {
+    :global(.drawer-card .editor-toggle--toolbar:not(.place-sheet-header__actions *):hover) {
     border-color: transparent;
     background: var(--theme-surface, #fff);
     box-shadow:
@@ -1192,21 +1285,25 @@
   }
 
   .app-layout.redesign-desktop .inner-layer {
-    padding-top: 0.75rem;
+    padding: var(--map-edge);
   }
 
   .desktop-map-controls {
     /* fixed: ui-layer is flex-column; absolute was resolving to static top. */
     position: fixed;
     top: auto;
-    right: 0.75rem;
-    bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px));
+    right: var(--map-edge);
+    /* Web clears the credits line; tablets clear the bottom nav. */
+    bottom: calc(
+      var(--mobile-bottom-nav-height, 0px) + 1.25rem +
+        env(safe-area-inset-bottom, 0px)
+    );
     left: auto;
     z-index: var(--z-map-tools, 15);
     display: flex;
     flex-direction: column;
     align-items: flex-end;
-    gap: 0.375rem;
+    gap: 0.5rem;
     width: auto;
     height: auto;
     pointer-events: none;
@@ -1214,6 +1311,12 @@
 
   .desktop-map-controls > :global(*) {
     pointer-events: auto;
+  }
+
+  @media (min-width: 64rem) {
+    .desktop-map-controls {
+      bottom: calc(2.375rem + env(safe-area-inset-bottom, 0px));
+    }
   }
 
   /* Landscape phones wide enough for the desktop layout (844x390): the
@@ -1245,8 +1348,8 @@
   .mobile-map-controls {
     position: fixed;
     top: auto;
-    right: 1rem;
-    bottom: calc(var(--mobile-bottom-nav-height, 4.5rem) + 1rem);
+    right: 0.75rem;
+    bottom: calc(var(--mobile-bottom-nav-height, 4.5rem) + 0.75rem);
     left: auto;
     z-index: var(--z-map-tools, 15);
     display: flex;
@@ -1264,34 +1367,47 @@
     pointer-events: auto;
   }
 
-  /* The map tools button heads the phone controls column: same white circle,
-     shadow and maroon icon as the buttons under it, instead of its own
-     bordered, heavier-shadowed style. */
-  .mobile-map-controls :global(.map-chrome-fab-trigger:not([aria-expanded="true"])) {
+  /* The map tools button heads the controls column, so it shares its look
+     instead of its own bordered, heavier-shadowed style. */
+  .desktop-map-controls :global(.map-chrome-fab-trigger),
+  .mobile-map-controls :global(.map-chrome-fab-trigger) {
     border: none;
-    background-color: var(--theme-surface, #fff);
-    color: var(--theme-accent-text, #8d1437);
-    box-shadow: var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2));
+    background: var(--theme-surface);
+    color: var(--theme-text);
+    box-shadow: var(--shadow-control);
   }
 
-  /* Sheet at peek: the locate button (and the compass, when the map is
-     turned) ride just above the sheet's top edge, Google Maps style, so
-     "where am I" stays one tap away while a place is open. BottomSheet
-     publishes --bottom-sheet-top. The Layers button waits for the map.
-     Sheet expanded: hide the controls — the sheet covers that corner and
-     they would otherwise paint on top of it. Neither applies in phone
-     landscape, where the sheet is a left side panel beside the controls. */
+  .desktop-map-controls :global(.map-chrome-fab-trigger.on),
+  .mobile-map-controls :global(.map-chrome-fab-trigger.on) {
+    background: var(--theme-accent-fill);
+    color: #fff;
+  }
+
+  /* A sheet is open: the map strip above it is for looking, so the controls
+     wait until it closes. Only Layers stays on a place, top right across from
+     Back. Neither applies in phone landscape, where the sheet is a left side
+     panel beside the controls. */
   @media not all and (orientation: landscape) and (max-height: 500px) {
     .mobile-map-controls--above-sheet {
-      top: calc(var(--bottom-sheet-top, 60dvh) - 0.75rem);
-      bottom: auto;
-      translate: 0 -100%;
-      transition:
-        top var(--motion-duration-sheet, 320ms) ease,
-        opacity var(--motion-duration-micro, 200ms) ease;
+      visibility: hidden;
     }
 
-    .mobile-map-controls--above-sheet > :global(.map-tools-flyout) {
+    .mobile-map-controls--place {
+      top: calc(var(--staging-banner-height, 0px) + 1rem);
+      right: 1rem;
+      bottom: auto;
+      visibility: visible;
+    }
+
+    /* On the way, or moving the map under the pin: the map is in use. */
+    .mobile-map-controls--trip {
+      top: calc(var(--bottom-sheet-top, 60dvh) - 0.75rem);
+      bottom: auto;
+      visibility: visible;
+      translate: 0 -100%;
+    }
+
+    .mobile-map-controls--place > :global(.map-controls-stack) {
       display: none;
     }
 
@@ -1306,10 +1422,26 @@
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .mobile-map-controls--above-sheet {
-      transition: none;
-    }
+  .map-back {
+    position: fixed;
+    top: calc(var(--staging-banner-height, 0px) + 1rem);
+    left: 1rem;
+    z-index: var(--z-map-tools, 15);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: var(--radius-full);
+    background: var(--theme-surface);
+    color: var(--theme-text);
+    box-shadow: var(--shadow-control);
+    pointer-events: auto;
+    cursor: pointer;
+  }
+
+  .map-back:focus-visible {
+    outline: 3px solid var(--theme-focus);
   }
 
   /* Phone landscape (Jakob audit macro 14): the column of tools, locate, 3D
@@ -1332,10 +1464,7 @@
       gap: 0.5rem;
     }
 
-    .mobile-map-controls :global(.map-controls-stack--mobile) {
-      --map-ctrl-size: 2.5rem;
-      --map-ctrl-compass: 2.5rem;
-      --map-ctrl-zoom-h: 5rem;
+    .mobile-map-controls :global(.map-controls-stack) {
       flex-flow: column wrap-reverse;
       justify-content: flex-end;
       align-content: flex-start;
@@ -1370,7 +1499,7 @@
     pointer-events: auto;
   }
 
-  @media (max-width: 48rem) {
+  @media (max-width: 47.99rem) {
     .app-layout {
       --mobile-bottom-nav-height: 4.5rem;
       /* 44px touch target. The token is only set on .redesign-desktop, so
@@ -1383,8 +1512,21 @@
     }
 
     .map-attrib-corner {
-      bottom: var(--mobile-bottom-nav-height, 4.5rem);
-      max-width: min(100%, calc(100vw - 5.5rem));
+      left: 0.5rem;
+      right: auto;
+      bottom: calc(
+        var(--mobile-bottom-nav-height, 4.5rem) + var(--edit-bar-height, 0px) +
+          0.25rem
+      );
+      max-width: calc(100vw - 4.5rem);
+    }
+    .app-layout:has(:global(.map-card > *)) .map-attrib-corner {
+      bottom: calc(
+        var(--mobile-bottom-nav-height, 4.5rem) + var(--overview-height, 0px) +
+          1rem
+      );
+      /* The controls sit above this line, so it can use the full width. */
+      max-width: calc(100vw - 1rem);
     }
 
     /* Keep Planner / Finals / Today clear of fixed bottom nav. */
@@ -1446,7 +1588,7 @@
     pointer-events: none;
   }
 
-  /* #716: desktop-only — was @media (min-width: 48.0625rem), now gated by
+  /* #716: desktop-only — was @media (min-width: 48rem), now gated by
      .desktop class on <html> (set by middleware + inline script) */
   :global(.desktop) .desktop-camera-controls {
     display: flex;
@@ -1490,7 +1632,7 @@
     }
   }
 
-  @media (max-width: 48rem) {
+  @media (max-width: 47.99rem) {
     .app-layout {
       --map-ui-padding: 0.375rem;
       --map-search-inline-pad: 0.625rem;
@@ -1612,6 +1754,75 @@
 
     .top-right-map-stack :global(.map-tools-panel .map-chrome-accordion-body) {
       padding: 0.125rem 0 0.3125rem;
+    }
+  }
+
+  /* The card on the idle map: next class, or the first-visit tips. Phones
+     float it above the bottom nav; wider screens put it in the left column. */
+  .app-layout > :global(.map-card) {
+    position: fixed;
+    right: 0.75rem;
+    bottom: calc(var(--mobile-bottom-nav-height, 4.5rem) + 0.75rem);
+    left: 0.75rem;
+    /* Above the map, under the search layer. */
+    z-index: 2;
+  }
+
+  .app-layout.redesign-desktop > :global(.map-card) {
+    top: calc(
+      var(--staging-banner-height, 0px) + var(--desktop-top-bar-height) +
+        var(--map-edge) + var(--search-block-height) +
+        min(0.75rem, var(--search-block-height))
+    );
+    right: auto;
+    bottom: auto;
+    left: var(--map-edge);
+    width: var(--map-search-width);
+  }
+
+  .app-layout:has(:global(.search-input-focused)) > :global(.map-card) {
+    display: none;
+  }
+
+  .app-layout:has(:global(.first-run-tips))
+    :global(.map-search-chrome__mobile-chips) {
+    display: none;
+  }
+
+  /* One thing at a time on a phone: the panel, and the map above it. */
+  @media (max-width: 47.99rem) {
+    .app-layout:has(:global(.map-panel)) :global(.search-root),
+    .app-layout:has(:global(.map-panel)) > :global(.map-card),
+    .app-layout:has(:global(.map-panel))
+      .mobile-map-controls:not(.mobile-map-controls--place) {
+      visibility: hidden;
+    }
+  }
+
+  @media (min-width: 48rem) {
+    .app-layout:has(:global(.map-panel.left)) > :global(.map-card) {
+      display: none;
+    }
+  }
+
+  /* Tablets keep the credits at the bottom left, clear of the controls. */
+  @media (min-width: 48rem) and (max-width: 63.99rem) {
+    .map-attrib-corner {
+      right: auto;
+      bottom: calc(
+        var(--mobile-bottom-nav-height, 4.5rem) + var(--edit-bar-height, 0px) +
+          0.25rem
+      );
+      left: 1rem;
+    }
+  }
+
+  @media (max-width: 47.99rem) and (min-height: 600px) {
+    .app-layout:has(:global(.map-card > *)) .mobile-map-controls {
+      bottom: calc(
+        var(--mobile-bottom-nav-height, 4.5rem) + var(--overview-height, 0px) +
+          2.75rem
+      );
     }
   }
 </style>

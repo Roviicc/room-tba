@@ -4,7 +4,7 @@
 
 import { sectionBlocks } from "./planner/conflicts.js";
 import type { PlannedSection } from "./planner/types.js";
-import { toManilaDateKey } from "./term-calendar.js";
+import { isDateWithinTerm, toManilaDateKey } from "./term-calendar.js";
 
 export type AgendaEntry = {
   courseCode: string;
@@ -58,7 +58,7 @@ function addDays(dateKey: string, days: number): string {
 }
 
 /** "7:00 AM" from minutes since midnight. */
-function formatClock(minutes: number): string {
+export function formatClock(minutes: number): string {
   const hour24 = Math.floor(minutes / 60) % 24;
   const minute = minutes % 60;
   const period = hour24 >= 12 ? "PM" : "AM";
@@ -68,6 +68,15 @@ function formatClock(minutes: number): string {
 
 export function formatTimeRange(startMin: number, endMin: number): string {
   return `${formatClock(startMin)} – ${formatClock(endMin)}`;
+}
+
+/** "4:00–5:00 PM", "10:00 AM–1:00 PM": the half of the day said once. */
+export function formatShortTimeRange(startMin: number, endMin: number): string {
+  const start = formatClock(startMin);
+  const end = formatClock(endMin);
+  return start.slice(-2) === end.slice(-2)
+    ? `${start.slice(0, -3)}–${end}`
+    : `${start}–${end}`;
 }
 
 /** When to leave for a class that starts `startMin`, after one ending `prevEndMin`. */
@@ -155,4 +164,22 @@ export function buildAgenda(
       entries: dayIndex === null ? [] : (byDayIndex.get(dayIndex) ?? []),
     };
   });
+}
+
+/** Minutes since midnight in Manila. */
+export function manilaMinutes(now: Date): number {
+  return ((now.getUTCHours() + 8) % 24) * 60 + now.getUTCMinutes();
+}
+
+/** Today's next class that has not started, or undefined outside the term. */
+export function findNextClass(
+  sections: PlannedSection[],
+  term: Parameters<typeof isDateWithinTerm>[0] | null | undefined,
+  now: Date,
+): AgendaEntry | undefined {
+  if (term && !isDateWithinTerm(term, now)) return;
+  const minutes = manilaMinutes(now);
+  return buildAgenda(sections, { now, days: 1 })[0]?.entries.find(
+    (entry) => entry.startMin >= minutes,
+  );
 }

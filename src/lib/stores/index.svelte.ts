@@ -3,7 +3,6 @@
 import { CAMPUS_BOUNDS } from "@constants/map-terrain";
 import {
   compassHeading,
-  describeLocationFix,
   LOCATION_DENIED_MESSAGE,
   type OrientationReading,
 } from "@lib/geolocation";
@@ -40,7 +39,6 @@ import {
   type FloatingControlPanel,
   type LandingModalTab,
   type MapProposalTarget,
-  type MapToolsSection,
   type OfflineStatus,
   type QueryStoreState,
   type SyncActivity,
@@ -57,7 +55,6 @@ export type {
   FloatingControlPanel,
   LandingModalTab,
   MapProposalTarget,
-  MapToolsSection,
   OfflineStatus,
   QueryStoreState,
   SyncActivity,
@@ -179,6 +176,7 @@ import {
   Building3DStore,
 } from "./map-stores.svelte";
 import {
+  ContributeStore,
   EditorChromeStore,
   MapEditStore,
   MapProposalStore,
@@ -243,9 +241,6 @@ class LocationStore {
   routeWaypoints: [number, number][] | null = $state(null);
   private watchId: number | null = null;
   private stopHeading: (() => void) | null = null;
-  /** Avoid re-toasting every watch tick; still toast once when accuracy improves. */
-  private announcedGoodFix = false;
-  private announcedApproximateFix = false;
 
   private isWithinBounds(lng: number, lat: number) {
     return (
@@ -255,6 +250,20 @@ class LocationStore {
       lat <= CAMPUS_BOUNDS.maxLat
     );
   }
+
+  /** Ask the device again from scratch. */
+  retry = () => {
+    this.stopTracking();
+    this.requestLocation();
+  };
+
+  /** The student pointed at where they are: exact, and no longer guessed at. */
+  setByHand = (coords: [number, number]) => {
+    this.stopTracking();
+    this.failure = null;
+    this.accuracyMeters = null;
+    this.coords = coords;
+  };
 
   requestLocation = () => {
     if (!navigator.geolocation) {
@@ -271,8 +280,6 @@ class LocationStore {
 
     this.isTracking = true;
     this.failure = null;
-    this.announcedGoodFix = false;
-    this.announcedApproximateFix = false;
     // No "Requesting…" toast: the browser's own permission prompt says it.
     this.startHeading();
 
@@ -303,19 +310,7 @@ class LocationStore {
           this.routeOrigin = [longitude, latitude];
         }
 
-        // A good fix is announced by the blue dot itself; only a poor one
-        // gets a toast, once, and never after a good fix was seen.
-        const fix = describeLocationFix(this.accuracyMeters);
-        if (fix.level === "good") {
-          this.announcedGoodFix = true;
-        } else if (
-          fix.message &&
-          !this.announcedApproximateFix &&
-          !this.announcedGoodFix
-        ) {
-          this.announcedApproximateFix = true;
-          toastStore.show(fix.message, "info");
-        }
+        // LocationNotice says it when a fix is only roughly right.
       },
       (error) => {
         let msg = "An unknown error occurred while getting location.";
@@ -407,8 +402,6 @@ class LocationStore {
     this.coords = null;
     this.accuracyMeters = null;
     this.routeOrigin = null;
-    this.announcedGoodFix = false;
-    this.announcedApproximateFix = false;
     if (this.watchId !== null) {
       navigator.geolocation.clearWatch(this.watchId);
       this.watchId = null;
@@ -447,8 +440,12 @@ class JeepneyStore {
   menuOpen: boolean = $state(false);
   selectedStopIndex: number | null = $state(null);
   hoveredStopIndex: number | null = $state(null);
-  /** Route shown in the jeepney-route modal (independent of the map layer). */
-  modalRouteId: string | null = $state(null);
+  /** Which routes the list shows. */
+  listTab: "near" | "campus" | "away" = $state("near");
+  /** The stop of each route closest to the student, for the map's pins. */
+  nearStops: { routeId: string; stopIndex: number }[] = $state([]);
+  /** The route page shows its whole stop list. */
+  allStops: boolean = $state(false);
   /**
    * The rider chose to keep the selected route on the map without its panel
    * (Map tools route picker). Unpinned routes are cleared when their panel
@@ -528,6 +525,7 @@ class JeepneyStore {
 
   clearRoute = () => {
     this.selectedRouteId = null;
+    this.allStops = false;
     this.routePinned = false;
     this.closeStop();
   };
@@ -536,17 +534,14 @@ class JeepneyStore {
   openRouteOnMap = (id: string) => {
     if (!campusTransit.enabled) return;
     this.enableLayer();
-    if (this.selectedRouteId !== id) this.closeStop();
+    if (this.selectedRouteId !== id) {
+      this.closeStop();
+      this.allStops = false;
+    }
     this.selectedRouteId = id;
     // Opened into the route panel, so it lives as long as the panel does.
     this.routePinned = false;
     this.menuOpen = false;
-  };
-
-  openRouteModal = (id: string) => {
-    if (!campusTransit.enabled) return;
-    this.modalRouteId = id;
-    modalStore.openModal("jeepney-route");
   };
 
   setHoveredStop = (index: number | null) => {
@@ -1364,6 +1359,7 @@ export const mapViewStore = new MapViewStore();
 export const floatingControlPanelStore = new FloatingControlPanelStore();
 export const mapToolsStore = new MapToolsStore();
 export const editorChromeStore = new EditorChromeStore();
+export const contributeStore = new ContributeStore();
 export const mapEditStore = new MapEditStore();
 export const mapProposalStore = new MapProposalStore();
 export const additionProposalStore = new AdditionProposalStore();

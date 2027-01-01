@@ -1,3 +1,4 @@
+import type { RoomClass } from "@lib/room-day";
 import type { DBData } from "@lib/context";
 import type {
   AnnouncementData,
@@ -386,25 +387,33 @@ export async function getLocalRoomByCode(code: string) {
 }
 
 /** [lon, lat] of the room's building, from the local cache or the API. */
-export async function getRoomCoords(
+/** A room with its building, from this device or the server; null if neither. */
+export async function findRoom(
   roomCode: string,
-): Promise<[number, number] | null> {
+): Promise<Pick<RoomData, "code" | "directions" | "building"> | null> {
   const code = roomCode.trim().toUpperCase();
   try {
-    const room =
+    return (
       (await getLocalRoomByCode(code)) ??
       (
-        await getJSONFetch<{
-          data: { building: { lat: number | null; lon: number | null } | null };
-        }>(`/api/rooms?code=${encodeURIComponent(code)}`)
-      ).data;
-    const lat = room?.building?.lat;
-    const lon = room?.building?.lon;
-    return lat != null && lon != null ? [lon, lat] : null;
+        await getJSONFetch<{ data: RoomData | null }>(
+          `/api/rooms?code=${encodeURIComponent(code)}`,
+        )
+      ).data
+    );
   } catch (e) {
     console.error(`Failed to resolve room ${code}:`, e);
     return null;
   }
+}
+
+export async function getRoomCoords(
+  roomCode: string,
+): Promise<[number, number] | null> {
+  const building = (await findRoom(roomCode))?.building;
+  return building?.lat != null && building.lon != null
+    ? [building.lon, building.lat]
+    : null;
 }
 
 export async function getLocalRoomById(id: number) {
@@ -870,10 +879,13 @@ export async function getLocalRoomClassCounts(
  * "classes now" fact. Null when classes were never synced (#415): the sheet
  * then falls back to the per-room term counts it already fetched.
  */
-export async function getLocalBuildingClassSchedules(
+/** A class and the room it meets in. */
+export type BuildingClass = RoomClass & { roomId: number };
+
+async function getLocalBuildingClasses(
   buildingId: number,
   termId?: number,
-): Promise<(string[] | null)[] | null> {
+): Promise<BuildingClass[] | null> {
   try {
     const localDB = await getDB();
     await localDB.waitReady;
@@ -885,15 +897,16 @@ export async function getLocalBuildingClassSchedules(
     const scoped = termId != null;
     const data = (await localDB.query(
       `
-      SELECT c.schedule
+      SELECT r.id AS "roomId", c.course_code AS "courseCode", c.section,
+        c.type, c.schedule
       FROM classes AS c
       JOIN rooms AS r ON r.id = c.room_id
       WHERE r.building_id = $1
       ${scoped ? "AND c.term_id = $2" : ""}
       `,
       scoped ? [buildingId, termId] : [buildingId],
-    )) as Results<{ schedule: string[] | null }>;
-    return data.rows.map((row) => row.schedule);
+    )) as Results<BuildingClass>;
+    return data.rows;
   } catch (e) {
     console.error("Error: ", e);
     return null;
@@ -901,15 +914,15 @@ export async function getLocalBuildingClassSchedules(
 }
 
 /**
- * Every class schedule in a building: the local copy when classes were
- * synced, else one /api/rooms/class-schedules request. Null when neither
- * answers, so the sheet shows only what it knows.
+ * Every class in a building: the local copy when classes were synced, else
+ * one /api/rooms/class-schedules request. Null when neither answers, so the
+ * sheet shows only what it knows.
  */
-export async function fetchBuildingClassSchedules(
+export async function fetchBuildingClasses(
   buildingId: number,
   termId?: number,
-): Promise<(string[] | null)[] | null> {
-  const local = await getLocalBuildingClassSchedules(buildingId, termId);
+): Promise<BuildingClass[] | null> {
+  const local = await getLocalBuildingClasses(buildingId, termId);
   if (local !== null) return local;
 
   const params = new URLSearchParams({ building_id: String(buildingId) });
@@ -919,10 +932,27 @@ export async function fetchBuildingClassSchedules(
       `/api/rooms/class-schedules?${params.toString()}`,
     );
     if (!response.ok) return null;
+    const payload = (await response.json()) as { classes?: BuildingClass[] };
+    return Array.isArray(payload?.classes) ? payload.classes : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Rooms per building id, or null offline so the list leaves them out. */
+export async function fetchBuildingRoomCounts(): Promise<Map<
+  number,
+  number
+> | null> {
+  try {
+    const response = await fetch("/api/rooms/building-counts");
+    if (!response.ok) return null;
     const payload = (await response.json()) as {
-      data?: (string[] | null)[];
+      data?: { buildingId: number; count: number }[];
     };
-    return Array.isArray(payload?.data) ? payload.data : null;
+    return payload.data
+      ? new Map(payload.data.map((row) => [row.buildingId, row.count]))
+      : null;
   } catch {
     return null;
   }

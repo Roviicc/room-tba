@@ -92,17 +92,37 @@ describe("navigation", () => {
     );
   });
 
-  test("the banner shows the current step, and Re-centre only once panned", async () => {
+  test("the banner shows the current step, and Back to me only once panned", async () => {
     render(NavigationBanner);
     expect(
       screen.getByText("Walk to UP University Health Service stop"),
     ).toBeVisible();
-    expect(screen.getByText("Then: Board the Forestry jeep")).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Re-centre" })).toBeNull();
+    expect(screen.getByText("Then: board the Forestry jeep")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Back to me" })).toBeNull();
 
     directionsStore.releaseCamera();
     expect(
-      await screen.findByRole("button", { name: "Re-centre" }),
+      await screen.findByRole("button", { name: "Back to me" }),
     ).toBeVisible();
+  });
+
+  test("the rider's own word moves the trip on, to the end", async () => {
+    render(NavigationBar);
+    await fireEvent.click(screen.getByRole("button", { name: "I’m here" }));
+    expect(
+      screen.getByText("We can’t see where jeeps are right now."),
+    ).toBeVisible();
+    await fireEvent.click(
+      screen.getByRole("button", { name: "I’m on the jeep" }),
+    );
+    await fireEvent.click(screen.getByRole("button", { name: "I got off" }));
+    while (screen.queryByRole("button", { name: "I’m here" })) {
+      await fireEvent.click(screen.getByRole("button", { name: "I’m here" }));
+    }
+    expect(
+      screen.getByRole("heading", { name: "You’ve arrived" }),
+    ).toBeVisible();
+    await fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(directionsStore.active).toBe(false);
   });
 });

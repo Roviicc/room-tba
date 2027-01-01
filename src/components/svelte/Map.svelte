@@ -40,6 +40,8 @@
     plannerStore,
     plannerBuildingsStore,
     plannerRoomCodes,
+    contributeStore,
+    mapToolsStore,
     directionsStore,
   } from "@lib/store.svelte";
   import { tick, untrack } from "svelte";
@@ -59,10 +61,9 @@
   import Move from "@lucide/svelte/icons/move";
   import Undo2 from "@lucide/svelte/icons/undo-2";
   import Redo2 from "@lucide/svelte/icons/redo-2";
-  import PinGlyph from "./map/PinGlyph.svelte";
+  import PinGlyph, { type PinGlyphName } from "./map/PinGlyph.svelte";
   import EventMapPin from "./map/EventMapPin.svelte";
   import UserLocationMarker from "./map/UserLocationMarker.svelte";
-  import DroppedPinMarker from "./map/DroppedPinMarker.svelte";
   import ContributorDraftPinMarker from "./map/ContributorDraftPinMarker.svelte";
   import EventPlacementImageField from "./map-chrome/EventPlacementImageField.svelte";
   import MapEntityPin from "./map/MapEntityPin.svelte";
@@ -80,12 +81,10 @@
     PlaceData,
   } from "@lib/types";
   import { isStudentOrganization } from "@constants/org-categories";
-  import { isLandmarkPlaceCategory } from "@constants/place-categories";
+  import { isFoodPlaceCategory, isLandmarkPlaceCategory } from "@constants/place-categories";
   import {
-    ROUTE_LINE_CODES,
     resolveRouteGeometry,
     type JeepneyRoute,
-    type JeepneyStop,
     type ResolvedRouteGeometry,
     type RouteGeometrySource,
     type StoredRouteGeometry,
@@ -94,6 +93,7 @@
   import { type Position, stopArrows } from "@lib/route-arrows";
   import { reverseLine } from "@lib/transit-direction";
   import {
+    CAMPUS_CORE_BOUNDS,
     CAMPUS_DEFAULT_CAMERA,
     MAP_REGION_MAX_BOUNDS,
     MAP_REGION_MIN_ZOOM,
@@ -108,24 +108,36 @@
     getTerrainTileJsonUrl,
   } from "@constants/map-terrain";
   import {
-    ISOCHRONE_CAP_MINUTES,
-    VIRIDIS_STOPS,
-  } from "@constants/travel-modes";
-  import {
     dijkstra,
-    isochroneFeatures,
     nearestNodeIndex,
     shortestPath,
+    type TravelGraph,
     type TravelMode,
   } from "@lib/travel-graph/engine";
   import { loadTravelGraph } from "@lib/travel-graph/load";
   import { syncBasemapPalette } from "@lib/map-basemap-palette";
-  import { getResolvedTheme, onThemeChange } from "@lib/theme";
+  import {
+    DARK_THEME_TOKENS,
+    getResolvedTheme,
+    LIGHT_THEME_TOKENS,
+    onThemeChange,
+  } from "@lib/theme";
+  import TripPin from "./map/TripPin.svelte";
+  import { droppedPinStore } from "@lib/dropped-pin.svelte";
+  import MinutePin from "./map/MinutePin.svelte";
+  import { nameOfSpot } from "@lib/nearby";
+  import { reachedPaths } from "@lib/travel-graph/reach";
+  import {
+    ENDPOINT_SNAP_TOLERANCE_METERS,
+    WALK_KPH,
+    WALK_LIMITS,
+  } from "@constants/travel-modes";
   import { syncSatelliteLayer } from "@lib/map-satellite";
   import {
     measureVisibleMapPadding,
     pointsBounds,
     SIDE_PANEL_WIDTH_PX,
+    paddingForFit,
   } from "@lib/map-fit";
   import { loadCampusMapStyle } from "@lib/maptiler-key";
   import { isMap2DPitch } from "@constants/map-dimension";
@@ -136,7 +148,8 @@
   } from "@constants/external-campuses";
   import {
     buildingMatchesTypeFilter,
-    dormMatchesTypeFilter,
+    dormMatchesKind,
+  dormMatchesTypeFilter,
     isClassBuilding,
   } from "@constants/building-types";
   import { getEventImage } from "@lib/event-images";
@@ -146,7 +159,6 @@
     completeMapMoveUndo,
     getMapEditShortcutAction,
     recordMapMove,
-    type MapMoveCoordinates,
     type VersionedMapMove,
   } from "@lib/map-move-history";
   import {
@@ -176,9 +188,16 @@
     type LabelCandidate,
     type LabelRect,
   } from "@lib/map-label-declutter";
-  import { spreadOverlappingPins } from "@lib/map-pin-spread";
-  import { darkenForWhiteText } from "@lib/color-contrast";
-  import { isLoopRoute, transitStopNoun } from "@lib/transit-route-kind";
+  import { groupPins, zoomToSplit } from "@lib/map-pin-groups";
+  import {
+    isLoopRoute,
+    transitRouteKind,
+    transitStopNoun,
+  } from "@lib/transit-route-kind";
+  import { boardableStops, routeDisplay } from "@lib/transit-display";
+  import { PINNED_TABS } from "@lib/map-filters";
+  import { OUT_OF_TOWN_ROUTES } from "@constants/transit-display";
+  import { distanceMeters } from "@lib/campus-route";
   import type {
     EditableCoords,
     EditableEntityType,
@@ -252,11 +271,12 @@
     return "none";
   });
   const placePinFilter = $derived.by(
-    (): "all" | "landmark" | "establishment" | "none" => {
+    (): "all" | "landmark" | "food" | "service" | "none" => {
       if (queryStore.category === "organization") return "none";
       if (browseTab === null) return "all";
       if (browseTab === "landmarks") return "landmark";
-      if (browseTab === "services") return "establishment";
+      if (browseTab === "food") return "food";
+      if (browseTab === "services") return "service";
       return "none";
     },
   );
@@ -273,8 +293,11 @@
   });
   const filteredDorms = $derived.by(() => {
     if (!loaded || !showDormPins) return [];
-    return dorms.filter((dorm) =>
-      dormMatchesTypeFilter(dorm, buildingTypeFilter.value),
+    return dorms.filter(
+      (dorm) =>
+        dormMatchesTypeFilter(dorm, buildingTypeFilter.value) &&
+        (browseTab !== "dorms" ||
+          dormMatchesKind(dorm, sidePanelStore.dormKind)),
     );
   });
   // Organizations pin at their own coordinate, else fall back to the coords of
@@ -294,7 +317,7 @@
   }
 
   const filteredOrganizations = $derived.by(() => {
-    if (!loaded || !mapViewStore.showOrgs || orgPinFilter === "none") return [];
+    if (!loaded || orgPinFilter === "none") return [];
     return organizations.flatMap((org) => {
       if (orgPinFilter === "student" && !isStudentOrganization(org.category)) {
         return [];
@@ -307,7 +330,7 @@
     });
   });
   const filteredPlaces = $derived.by(() => {
-    if (!loaded || !mapViewStore.showPlaces || placePinFilter === "none") {
+    if (!loaded || placePinFilter === "none") {
       return [];
     }
     return places.filter(
@@ -315,14 +338,17 @@
         place.lat != null &&
         place.lon != null &&
         (placePinFilter === "all" ||
-          (placePinFilter === "landmark") === isLandmarkPlaceCategory(place.category)),
+          placePinFilter ===
+            (isLandmarkPlaceCategory(place.category)
+              ? "landmark"
+              : isFoodPlaceCategory(place.category)
+                ? "food"
+                : "service")),
     );
   });
 
-  // The Events chip filters the map like the pin-mode "Events only" toggle.
-  const showOnlyEvents = $derived(
-    mapViewStore.eventsOnly || queryStore.category === "events",
-  );
+  // The Events filter leaves only event pins.
+  const showOnlyEvents = $derived(queryStore.category === "events");
 
   /** [lng, lat] of every pin the active category chip leaves on the map. */
   function categoryPinPoints(category: string): [number, number][] {
@@ -337,11 +363,11 @@
           ].filter((point): point is [number, number] =>
             point.every((value) => typeof value === "number"),
           );
-    // Keep category framing on UPLB campus rather than distant mountain/off-campus
-    // landmarks (e.g. Mt. Makiling Peak 2) that pull the camera toward Pansol/Tanauan.
+    // Frame campus rather than distant landmarks that pull the camera away.
+    const [[west, south], [east, north]] = CAMPUS_CORE_BOUNDS;
     const inCampus = raw.filter(
       ([lon, lat]) =>
-        lat >= 14.148 && lat <= 14.178 && lon >= 121.228 && lon <= 121.268,
+        lat >= south && lat <= north && lon >= west && lon <= east,
     );
     return inCampus.length > 0 ? inCampus : raw;
   }
@@ -386,7 +412,7 @@
   ): boolean {
     // Measure mode: a pin tap is one more waypoint, never a place sheet.
     if (measureRouteStore.active) {
-      measureRouteStore.addWaypoint(lat, lon);
+      measureRouteStore.addWaypoint(lat, lon, label);
       return true;
     }
     // A start point, an end point or an extra stop, whichever is waiting.
@@ -470,12 +496,13 @@
   const JEEPNEY_ARROW_SOURCE_ID = "jeepney-route-arrows";
   const JEEPNEY_ARROW_LAYER_ID = "jeepney-route-arrows";
   const JEEPNEY_ARROW_IMAGE_ID = "jeepney-route-arrow";
-  const JEEPNEY_CODE_LAYER_ID = "jeepney-route-code";
+  const JEEP_NETWORK_SOURCE_ID = "jeep-network";
+  const JEEP_NETWORK_STOPS_ID = "jeep-network-stops";
   const USER_LOCATION_ACCURACY_SOURCE_ID = "user-location-accuracy";
   const USER_LOCATION_ACCURACY_FILL_ID = "user-location-accuracy-fill";
   const USER_LOCATION_ACCURACY_LINE_ID = "user-location-accuracy-line";
-  const JEEPNEY_ROUTE_WIDTH = 5;
-  const JEEPNEY_ROUTE_CASING_WIDTH = 8;
+  const JEEPNEY_ROUTE_WIDTH = 7;
+  const JEEPNEY_ROUTE_CASING_WIDTH = 11;
   const jeepneyRouteGeometryCache = new Map<string, ResolvedRouteGeometry>();
   const EVENT_ROUTE_SOURCE_ID = "event-route-line";
   const EVENT_ROUTE_LAYER_ID = "event-route-line";
@@ -573,7 +600,7 @@
         source: JEEPNEY_ROUTE_SOURCE_ID,
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-          "line-color": "#ffffff",
+          "line-color": THEME_TOKENS[getResolvedTheme()]["pin-ring"],
           "line-width": JEEPNEY_ROUTE_CASING_WIDTH,
           "line-opacity": 0.95,
         },
@@ -612,48 +639,17 @@
         source: JEEPNEY_ARROW_SOURCE_ID,
         layout: {
           "icon-image": JEEPNEY_ARROW_IMAGE_ID,
-          "icon-size": 0.55,
+          "icon-size": 0.28,
           "icon-rotate": ["get", "bearing"],
           "icon-rotation-alignment": "map",
           "icon-allow-overlap": true,
           "icon-ignore-placement": true,
         },
-        paint: {
-          "icon-color": color,
-          "icon-halo-color": "#ffffff",
-          "icon-halo-width": 2,
-        },
+        // Small and white, riding inside the line.
+        paint: { "icon-color": "#ffffff" },
       });
     }
-    map.setPaintProperty(JEEPNEY_ARROW_LAYER_ID, "icon-color", color);
     map.setPaintProperty(JEEPNEY_ARROW_LAYER_ID, "icon-opacity", opacity);
-
-    // The stop-sign code (KN, FR, LOOP) along the line, like the printable map.
-    if (!map.getLayer(JEEPNEY_CODE_LAYER_ID)) {
-      map.addLayer({
-        id: JEEPNEY_CODE_LAYER_ID,
-        type: "symbol",
-        source: JEEPNEY_ROUTE_SOURCE_ID,
-        layout: {
-          "symbol-placement": "line",
-          "symbol-spacing": 360,
-          "text-field": ["get", "code"],
-          "text-font": ["Noto Sans Regular"],
-          "text-size": 12,
-          "text-letter-spacing": 0.08,
-        },
-        paint: {
-          "text-color": "#ffffff",
-          "text-halo-color": color,
-          "text-halo-width": 3,
-        },
-      });
-    }
-    map.setPaintProperty(
-      JEEPNEY_CODE_LAYER_ID,
-      "text-halo-color",
-      darkenForWhiteText(color),
-    );
 
     // Layers outlive a single route, so provenance styling is applied on every
     // draw, not only when the layer is first created.
@@ -689,9 +685,6 @@
   }
 
   function clearJeepneyRouteLayers(map: mapGl.MapLibreMap) {
-    if (map.getLayer(JEEPNEY_CODE_LAYER_ID)) {
-      map.removeLayer(JEEPNEY_CODE_LAYER_ID);
-    }
     if (map.getLayer(JEEPNEY_ARROW_LAYER_ID)) {
       map.removeLayer(JEEPNEY_ARROW_LAYER_ID);
     }
@@ -709,52 +702,89 @@
     }
   }
 
-  const TRAVEL_TIME_SOURCE_ID = "travel-time-isochrone";
-  const TRAVEL_TIME_LAYER_ID = "travel-time-isochrone";
+  const REACH_SOURCE_ID = "walking-reach";
+  /** How strongly each area shows, nearest first. WalkingPage's key matches. */
+  const REACH_ALPHA = { 5: 0.35, 10: 0.19, 15: 0.1 };
+  /** Each path reaches this far to its sides, so blocks fill in. */
+  const REACH_METERS = 24;
 
-  function ensureTravelTimeLayers(map: mapGl.MapLibreMap) {
-    if (!map.getSource(TRAVEL_TIME_SOURCE_ID)) {
-      map.addSource(TRAVEL_TIME_SOURCE_ID, {
-        type: "geojson",
-        data: { type: "FeatureCollection", features: [] },
-      });
+  /**
+   * The areas as one picture: thick strokes along every path in reach, drawn
+   * flat and only then made see-through. Map lines would darken wherever two
+   * of them cross.
+   */
+  function reachImage(
+    graph: TravelGraph,
+    seconds: Float64Array,
+    origin: { lat: number; lng: number },
+    minutes: readonly (keyof typeof REACH_ALPHA)[],
+  ) {
+    const radius = Math.max(...minutes) * 60 * (WALK_KPH / 3.6) + REACH_METERS;
+    const latSpan = radius / 111_320;
+    const lngSpan = latSpan / Math.cos((origin.lat * Math.PI) / 180);
+    const size = 1400;
+    const pixelsPerMeter = size / (radius * 2);
+    const layer = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      return { canvas, ctx: canvas.getContext("2d") };
+    };
+    const out = layer();
+    for (const limit of minutes.toSorted((x, y) => y - x)) {
+      const area = layer();
+      if (!area.ctx || !out.ctx) return null;
+      area.ctx.strokeStyle = THEME_TOKENS[getResolvedTheme()]["pin-class"];
+      area.ctx.lineWidth = REACH_METERS * 2 * pixelsPerMeter;
+      area.ctx.lineCap = "round";
+      area.ctx.lineJoin = "round";
+      area.ctx.beginPath();
+      for (const path of reachedPaths(graph, seconds, limit * 60)) {
+        for (const [i, [lng, lat]] of path.entries()) {
+          const x = ((lng - origin.lng) / lngSpan + 1) * (size / 2);
+          const y = (1 - (lat - origin.lat) / latSpan) * (size / 2);
+          if (i === 0) area.ctx.moveTo(x, y);
+          else area.ctx.lineTo(x, y);
+        }
+      }
+      area.ctx.stroke();
+      // A nearer area replaces what the farther one painted there.
+      out.ctx.globalCompositeOperation = "destination-out";
+      out.ctx.globalAlpha = 1;
+      out.ctx.drawImage(area.canvas, 0, 0);
+      out.ctx.globalCompositeOperation = "source-over";
+      out.ctx.globalAlpha = REACH_ALPHA[limit];
+      out.ctx.drawImage(area.canvas, 0, 0);
     }
-
-    if (!map.getLayer(TRAVEL_TIME_LAYER_ID)) {
-      // Viridis ramp over per-edge walking minutes; values past the cap keep
-      // the last stop's color (interpolate clamps).
-      const rampStep = ISOCHRONE_CAP_MINUTES / (VIRIDIS_STOPS.length - 1);
-      map.addLayer({
-        id: TRAVEL_TIME_LAYER_ID,
-        type: "line",
-        source: TRAVEL_TIME_SOURCE_ID,
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: {
-          "line-color": [
-            "interpolate",
-            ["linear"],
-            ["get", "minutes"],
-            ...VIRIDIS_STOPS.flatMap((color, i) => [i * rampStep, color]),
-          ] as unknown as mapGl.ExpressionSpecification,
-          "line-width": 3,
-          "line-opacity": 0.85,
-        },
-      });
-    }
+    const west = origin.lng - lngSpan;
+    const east = origin.lng + lngSpan;
+    const north = origin.lat + latSpan;
+    const south = origin.lat - latSpan;
+    return {
+      url: out.canvas.toDataURL(),
+      coordinates: [
+        [west, north],
+        [east, north],
+        [east, south],
+        [west, south],
+      ] as [
+        [number, number],
+        [number, number],
+        [number, number],
+        [number, number],
+      ],
+    };
   }
 
-  function clearTravelTimeLayers(map: mapGl.MapLibreMap) {
-    if (map.getLayer(TRAVEL_TIME_LAYER_ID)) {
-      map.removeLayer(TRAVEL_TIME_LAYER_ID);
-    }
-    if (map.getSource(TRAVEL_TIME_SOURCE_ID)) {
-      map.removeSource(TRAVEL_TIME_SOURCE_ID);
-    }
+  function clearReach(map: mapGl.MapLibreMap) {
+    if (map.getLayer(REACH_SOURCE_ID)) map.removeLayer(REACH_SOURCE_ID);
+    if (map.getSource(REACH_SOURCE_ID)) map.removeSource(REACH_SOURCE_ID);
   }
 
   const MEASURE_ROUTE_SOURCE_ID = "measure-route-line";
   const MEASURE_ROUTE_LAYER_ID = "measure-route-line";
   const MEASURE_ROUTE_CASING_ID = "measure-route-line-casing";
+  const MEASURE_ROUTE_MISSING_ID = "measure-route-line-missing";
 
   function ensureMeasureRouteLayers(map: mapGl.MapLibreMap) {
     if (!map.getSource(MEASURE_ROUTE_SOURCE_ID)) {
@@ -764,44 +794,48 @@
       });
     }
 
-    // Solid white casing under the dashes: a bare 4px dashed line vanished
-    // against grey buildings once zoomed out, so back it with the same
-    // zoom-scaled glow the journey polyline uses.
-    if (!map.getLayer(MEASURE_ROUTE_CASING_ID)) {
+    const theme = THEME_TOKENS[getResolvedTheme()];
+    const missing: mapGl.FilterSpecification = ["has", "missing"];
+    for (const [id, casing] of [
+      [MEASURE_ROUTE_CASING_ID, true],
+      [MEASURE_ROUTE_LAYER_ID, false],
+    ] as const) {
+      if (map.getLayer(id)) continue;
       map.addLayer({
-        id: MEASURE_ROUTE_CASING_ID,
+        id,
         type: "line",
         source: MEASURE_ROUTE_SOURCE_ID,
+        filter: ["!", missing],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-          "line-color": "#ffffff",
-          "line-width": JOURNEY_CASING_WIDTH,
-          "line-opacity": 0.8,
+          "line-color": casing ? theme["pin-ring"] : theme["pin-class"],
+          "line-width": casing ? JOURNEY_CASING_WIDTH : JOURNEY_LINE_WIDTH,
         },
       });
     }
-
-    if (!map.getLayer(MEASURE_ROUTE_LAYER_ID)) {
-      // Dashed violet: deliberately unlike the solid casing-backed jeepney
-      // red / event maroon / trail green lines and the stock blue OSRM
-      // directions polyline — this is a measurement, not a route suggestion.
+    // A stretch this way of going cannot use, still shown as a walk.
+    if (!map.getLayer(MEASURE_ROUTE_MISSING_ID)) {
       map.addLayer({
-        id: MEASURE_ROUTE_LAYER_ID,
+        id: MEASURE_ROUTE_MISSING_ID,
         type: "line",
         source: MEASURE_ROUTE_SOURCE_ID,
+        filter: missing,
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-          "line-color": "#7c3aed",
+          "line-color": theme["line-strong"],
           "line-width": JOURNEY_LINE_WIDTH,
-          "line-opacity": 1,
-          "line-dasharray": [0.2, 1.6],
+          "line-dasharray": [1, 2],
         },
       });
     }
   }
 
   function clearMeasureRouteLayers(map: mapGl.MapLibreMap) {
-    for (const id of [MEASURE_ROUTE_LAYER_ID, MEASURE_ROUTE_CASING_ID]) {
+    for (const id of [
+      MEASURE_ROUTE_MISSING_ID,
+      MEASURE_ROUTE_LAYER_ID,
+      MEASURE_ROUTE_CASING_ID,
+    ]) {
       if (map.getLayer(id)) map.removeLayer(id);
     }
     if (map.getSource(MEASURE_ROUTE_SOURCE_ID)) {
@@ -821,42 +855,27 @@
   /** Invisible fat line so a fingertip can hit a thin grey route. */
   const JOURNEY_ALT_HIT_ID = "directions-journey-alt-hit";
   const JOURNEY_ALT_COLOR = "#8e9aa8";
-  /** Stock MapLibreGlDirections foot routeline (`layers.ts` routelineFoot). */
-  const JOURNEY_WALK_COLOR = "#3665ff";
-  /**
-   * Zoom-scaled widths from maplibre-gl-directions `layersFactory` — the fat
-   * translucent casing + thinner core is what made the old OSRM path look
-   * like a glow, not a flat stroke.
-   */
+  const THEME_TOKENS = { light: LIGHT_THEME_TOKENS, dark: DARK_THEME_TOKENS };
+  /** Flat line over a ring, as thick as the roads it follows. */
   const JOURNEY_LINE_WIDTH: mapGl.ExpressionSpecification = [
     "interpolate",
-    ["exponential", 1.5],
+    ["linear"],
     ["zoom"],
-    0,
-    3,
-    5,
-    3,
+    12,
+    4,
     18,
-    10,
+    7,
   ];
   const JOURNEY_CASING_WIDTH: mapGl.ExpressionSpecification = [
     "interpolate",
-    ["exponential", 1.5],
+    ["linear"],
     ["zoom"],
-    0,
-    7,
-    5,
+    12,
     7,
     18,
-    23,
+    11,
   ];
 
-  /**
-   * Journey polyline while Get directions is open (#966). Paint matches the
-   * stock MapLibreGlDirections foot routeline (casing @ 0.55 under core @
-   * 0.85) so walk looks like the pre–multi-modal OSRM path; ride legs use
-   * the jeepney route colour with the same widths.
-   */
   function ensureJourneyAltLayers(map: mapGl.MapLibreMap) {
     if (!map.getSource(JOURNEY_ALT_SOURCE_ID)) {
       map.addSource(JOURNEY_ALT_SOURCE_ID, {
@@ -911,6 +930,7 @@
     }
   }
 
+  /** The chosen way while Get directions is open (#966). */
   function ensureJourneyLayers(map: mapGl.MapLibreMap) {
     if (!map.getSource(JOURNEY_SOURCE_ID)) {
       map.addSource(JOURNEY_SOURCE_ID, {
@@ -918,89 +938,48 @@
         data: { type: "FeatureCollection", features: [] },
       });
     }
-
-    if (!map.getLayer(JOURNEY_RIDE_CASING_ID)) {
+    for (const [id, kind, casing] of [
+      [JOURNEY_RIDE_CASING_ID, "ride", true],
+      [JOURNEY_RIDE_LAYER_ID, "ride", false],
+      [JOURNEY_WALK_CASING_ID, "walk", true],
+      [JOURNEY_WALK_LAYER_ID, "walk", false],
+    ] as const) {
+      if (map.getLayer(id)) continue;
       map.addLayer({
-        id: JOURNEY_RIDE_CASING_ID,
+        id,
         type: "line",
         source: JOURNEY_SOURCE_ID,
-        filter: ["==", ["get", "kind"], "ride"],
-        layout: { "line-cap": "butt", "line-join": "round" },
+        filter: ["==", ["get", "kind"], kind],
+        layout: { "line-cap": "round", "line-join": "round" },
         paint: {
-          "line-color": ["get", "color"],
-          "line-width": JOURNEY_CASING_WIDTH,
-          "line-opacity": 0.55,
-        },
-      });
-    }
-
-    if (!map.getLayer(JOURNEY_RIDE_LAYER_ID)) {
-      map.addLayer({
-        id: JOURNEY_RIDE_LAYER_ID,
-        type: "line",
-        source: JOURNEY_SOURCE_ID,
-        filter: ["==", ["get", "kind"], "ride"],
-        layout: { "line-cap": "butt", "line-join": "round" },
-        paint: {
-          "line-color": ["get", "color"],
-          "line-width": JOURNEY_LINE_WIDTH,
-          "line-opacity": 0.85,
-        },
-      });
-    }
-
-    if (!map.getLayer(JOURNEY_WALK_CASING_ID)) {
-      map.addLayer({
-        id: JOURNEY_WALK_CASING_ID,
-        type: "line",
-        source: JOURNEY_SOURCE_ID,
-        filter: ["==", ["get", "kind"], "walk"],
-        layout: { "line-cap": "butt", "line-join": "round" },
-        paint: {
-          "line-color": JOURNEY_WALK_COLOR,
-          "line-width": JOURNEY_CASING_WIDTH,
-          "line-opacity": 0.55,
-        },
-      });
-    }
-
-    if (!map.getLayer(JOURNEY_WALK_LAYER_ID)) {
-      map.addLayer({
-        id: JOURNEY_WALK_LAYER_ID,
-        type: "line",
-        source: JOURNEY_SOURCE_ID,
-        filter: ["==", ["get", "kind"], "walk"],
-        layout: { "line-cap": "butt", "line-join": "round" },
-        paint: {
-          "line-color": JOURNEY_WALK_COLOR,
-          "line-width": JOURNEY_LINE_WIDTH,
-          "line-opacity": 0.85,
+          "line-width": casing ? JOURNEY_CASING_WIDTH : JOURNEY_LINE_WIDTH,
         },
       });
     }
   }
 
-  /** Re-assert OSRM-matching paint when layers already exist from an older build. */
-  function applyJourneyPaint(map: mapGl.MapLibreMap) {
+  /**
+   * A walk is the app's maroon. Beside a ride in its own route color, the
+   * walking parts turn into blue dots, the way transit maps mark them.
+   */
+  function applyJourneyPaint(map: mapGl.MapLibreMap, withRide: boolean) {
+    const theme = THEME_TOKENS[getResolvedTheme()];
+    map.setPaintProperty(JOURNEY_RIDE_LAYER_ID, "line-color", ["get", "color"]);
+    map.setPaintProperty(
+      JOURNEY_WALK_LAYER_ID,
+      "line-color",
+      withRide ? theme.you : theme["pin-class"],
+    );
     for (const id of [JOURNEY_WALK_CASING_ID, JOURNEY_RIDE_CASING_ID]) {
-      if (!map.getLayer(id)) continue;
-      map.setPaintProperty(id, "line-dasharray", null);
-      map.setPaintProperty(id, "line-opacity", 0.55);
-      map.setPaintProperty(id, "line-width", JOURNEY_CASING_WIDTH);
-      map.setLayoutProperty(id, "line-cap", "butt");
+      map.setPaintProperty(id, "line-color", theme["pin-ring"]);
     }
-    for (const id of [JOURNEY_WALK_LAYER_ID, JOURNEY_RIDE_LAYER_ID]) {
-      if (!map.getLayer(id)) continue;
-      map.setPaintProperty(id, "line-dasharray", null);
-      map.setPaintProperty(id, "line-opacity", 0.85);
-      map.setPaintProperty(id, "line-width", JOURNEY_LINE_WIDTH);
-      map.setLayoutProperty(id, "line-cap", "butt");
-    }
-    if (map.getLayer(JOURNEY_WALK_CASING_ID)) {
-      map.setPaintProperty(JOURNEY_WALK_CASING_ID, "line-color", JOURNEY_WALK_COLOR);
-    }
-    if (map.getLayer(JOURNEY_WALK_LAYER_ID)) {
-      map.setPaintProperty(JOURNEY_WALK_LAYER_ID, "line-color", JOURNEY_WALK_COLOR);
+    for (const id of [JOURNEY_WALK_CASING_ID, JOURNEY_WALK_LAYER_ID]) {
+      map.setPaintProperty(
+        id,
+        "line-dasharray",
+        // The ring is wider, so its dashes are shorter in its own widths.
+        withRide ? (id === JOURNEY_WALK_LAYER_ID ? [0, 1.7] : [0, 1.08]) : null,
+      );
     }
   }
 
@@ -1180,8 +1159,8 @@
           ],
           {
             padding: visibleMapPadding(map),
+            maxZoom: 17,
             duration: 1200,
-            pitch: 30,
           },
         );
       }),
@@ -1189,11 +1168,22 @@
   }
 
   /** Padding that keeps a fitted area clear of the search bar, chips and sheet. */
-  function visibleMapPadding(map: mapGl.MapLibreMap): mapGl.PaddingOptions {
-    return measureVisibleMapPadding(map, {
+  function visibleMapPadding(
+    map: mapGl.MapLibreMap,
+    { tallPins = false } = {},
+  ): mapGl.PaddingOptions {
+    const pad = measureVisibleMapPadding(map, {
       mobile: md.current,
       leftPanelWidth: sidePanelStore.collapsed ? 0 : SIDEPANEL_WIDTH,
     });
+    // Chosen pins stand over their spot, with a name as wide under it.
+    if (tallPins) {
+      pad.top += 48;
+      pad.bottom += 32;
+      pad.left += 32;
+      pad.right += 32;
+    }
+    return paddingForFit(map, pad);
   }
 
   function getEventMapLocations(event: EventData) {
@@ -1226,7 +1216,6 @@
       map.flyTo({
         center: points[0],
         zoom: 17,
-        pitch: 50,
         padding: calculatePadding(md.current),
         duration: 1200,
       });
@@ -1240,7 +1229,6 @@
     map.fitBounds(bounds, {
       padding: { top: 80, bottom: 80, left: 80, right: 80 },
       duration: 1000,
-      pitch: 30,
       maxZoom: 17,
     });
     return true;
@@ -1299,7 +1287,6 @@
       mapStore.mapInstance?.flyTo({
         center: [coords.lon, coords.lat],
         zoom: 17,
-        pitch: 50,
         padding: calculatePadding(md.current),
         duration: 800,
       });
@@ -1463,7 +1450,6 @@
           map.flyTo({
             center: [currentBuilding.lon, currentBuilding.lat],
             zoom: 18,
-            pitch: 60,
             padding: calculatePadding(md.current),
             duration: 1500,
           });
@@ -1484,7 +1470,6 @@
                 currentRoom.value.building.lat,
               ],
               zoom: 18,
-              pitch: 60,
               padding: calculatePadding(md.current),
               duration: 1500,
             });
@@ -1498,7 +1483,6 @@
           map.flyTo({
             center: [currentDorm.lon, currentDorm.lat],
             zoom: 18,
-            pitch: 60,
             padding: calculatePadding(md.current),
             duration: 1500,
           });
@@ -1509,27 +1493,23 @@
         if (currentEvent) focusMapOnEvent(map, currentEvent);
       } else if (category === "organization") {
         if (!loaded) return;
-        mapViewStore.showOrgs = true;
         const currentOrg = organizations.find((org) => org.name === value);
         const position = currentOrg ? organizationPosition(currentOrg) : null;
         if (position) {
           map.flyTo({
             center: [position.lon, position.lat],
             zoom: 18,
-            pitch: 60,
             padding: calculatePadding(md.current),
             duration: 1500,
           });
         }
       } else if (category === "place") {
         if (!loaded) return;
-        mapViewStore.showPlaces = true;
         const currentPlace = places.find((place) => place.name === value);
         if (currentPlace?.lon != null && currentPlace.lat != null) {
           map.flyTo({
             center: [currentPlace.lon, currentPlace.lat],
             zoom: 18,
-            pitch: 60,
             padding: calculatePadding(md.current),
             duration: 1500,
           });
@@ -1563,7 +1543,11 @@
   // dorms first; the smaller POI names wait until a little closer in.
   const LABEL_MIN_ZOOM = 15.5;
   const POI_LABEL_MIN_ZOOM = 16.5;
-  const poiPinsVisible = $derived(zoomLevel >= POI_MIN_ZOOM);
+  const poiPinsVisible = $derived(
+    zoomLevel >= POI_MIN_ZOOM ||
+      // Asked for by name, so shown from any height.
+      (browseTab !== null && PINNED_TABS.has(browseTab)),
+  );
   // Offices and student orgs are ~110 pins stacked on a few dozen buildings.
   // On a phone at the default campus zoom they buried every building pin, so
   // the unfiltered map adds them a little closer in. The Units and offices /
@@ -1571,10 +1555,9 @@
   // POI_MIN_ZOOM.
   const ORG_PINS_MOBILE_MIN_ZOOM = 16.75;
   $effect(() => {
-    mapViewStore.poiPinsZoomVisible = poiPinsVisible;
   });
   const SIDEPANEL_WIDTH = SIDE_PANEL_WIDTH_PX;
-  const md = new MediaQuery("max-width:48rem");
+  const md = new MediaQuery("max-width: 47.99rem");
   const orgPinsVisible = $derived(
     orgPinFilter === "all" && md.current
       ? zoomLevel >= ORG_PINS_MOBILE_MIN_ZOOM
@@ -1688,6 +1671,15 @@
     ["office", 4],
     ["organization", 5],
   ];
+  /** One place, a few classes or a group is the point: the rest step back. */
+  const othersAsDots = $derived(
+    classHighlightActive ||
+      mapToolsStore.groupOpen ||
+      (queryStore.type === "result" &&
+        ["building", "room", "dorm", "place", "organization"].includes(
+          queryStore.category ?? "",
+        )),
+  );
   let mapContainerEl = $state<HTMLDivElement | null>(null);
   let declutterFrame = 0;
 
@@ -1697,25 +1689,159 @@
     return tone?.[1] ?? 6;
   }
 
-  // Stacked pins hide the ones behind them, so move them apart on screen
-  // before the labels are placed.
-  function spreadStackedPins(root: HTMLElement) {
-    const els = [...root.querySelectorAll<HTMLElement>(".map-entity-pin")];
-    for (const el of els) el.style.removeProperty("translate");
+  const PIN_KINDS: Record<
+    string,
+    { kind: string; icon: string; glyph: PinGlyphName }
+  > = {
+    building: { kind: "Class building", icon: "building", glyph: "school" },
+    dorm: { kind: "Dorm", icon: "dorm", glyph: "dorm" },
+    private: { kind: "Private dorm", icon: "dorm", glyph: "dorm" },
+    landmark: { kind: "Landmark", icon: "landmark", glyph: "landmark" },
+    establishment: {
+      kind: "Food or store",
+      icon: "store",
+      glyph: "establishment",
+    },
+    office: { kind: "Office", icon: "office", glyph: "office" },
+    organization: {
+      kind: "Student org",
+      icon: "organization",
+      glyph: "organization",
+    },
+  };
+  const pinTone = (pin: HTMLElement) =>
+    Object.keys(PIN_KINDS).find((tone) => pin.classList.contains(tone)) ??
+    "building";
+
+  /** Pins that speak for the ones standing on them, as last drawn. */
+  let pinGroups = new Map<Element, HTMLElement[]>();
+
+  // Pins on top of each other hide all but one, so that one says how many
+  // there are, and leads to them.
+  function groupStackedPins(root: HTMLElement) {
+    pinGroups = new Map();
+    // Stops stay on their line.
+    const els = [
+      ...root.querySelectorAll<HTMLElement>(".map-entity-pin:not(.stop)"),
+    ];
+    for (const el of els) {
+      el.classList.remove("in-group");
+      el.removeAttribute("data-count");
+      el.removeAttribute("aria-description");
+    }
+    // As dots, or while pins are being moved, every one shows.
+    if (othersAsDots || editChromeActive) return;
     const visible = els.filter((el) => el.getBoundingClientRect().width > 0);
-    const offsets = spreadOverlappingPins(
+    const groups = groupPins(
       visible.map((el) => ({
         rect: el.getBoundingClientRect(),
         priority: pinPriority(el),
+        tone: pinTone(el),
       })),
     );
-    for (const [index, { x, y }] of offsets) {
-      visible[index]?.style.setProperty(
-        "translate",
-        `${Math.round(x)}px ${Math.round(y)}px`,
+    for (const [lead, members] of groups) {
+      const pin = visible[lead];
+      if (!pin) continue;
+      const others = members.flatMap((index) => visible[index] ?? []);
+      for (const el of others) el.classList.add("in-group");
+      pin.dataset.count = String(others.length + 1);
+      pin.setAttribute(
+        "aria-description",
+        `${others.length + 1} places close together`,
       );
+      pinGroups.set(pin, [pin, ...others]);
     }
   }
+
+  function openPinGroup(pins: HTMLElement[]) {
+    const map = mapStore.mapInstance;
+    const [lead] = pins;
+    if (!map || !lead) return;
+    const box = map.getContainer().getBoundingClientRect();
+    const points = pins.map((pin) => {
+      const rect = pin.getBoundingClientRect();
+      return {
+        x: (rect.left + rect.right) / 2 - box.left,
+        y: (rect.top + rect.bottom) / 2 - box.top,
+      };
+    });
+    const center = {
+      x: points.reduce((sum, { x }) => sum + x, 0) / points.length,
+      y: points.reduce((sum, { y }) => sum + y, 0) / points.length,
+    };
+    const zoom = zoomToSplit(points, map.getZoom());
+    if (zoom !== null) {
+      map.easeTo({
+        center: map.unproject([center.x, center.y]),
+        zoom,
+        duration: 600,
+      });
+      return;
+    }
+    const spot = points[0] ?? center;
+    const at = map.unproject([spot.x, spot.y]);
+    mapToolsStore.group = {
+      places: pins.map((pin, id) => {
+        const { kind, icon } = PIN_KINDS[pinTone(pin)] ?? {
+          kind: "",
+          icon: "pin",
+        };
+        return {
+          id,
+          label:
+            pin.querySelector(".pin-label")?.firstChild?.textContent?.trim() ??
+            "",
+          kind,
+          icon,
+          open: () => {
+            pinGroups.delete(pin);
+            pin.click();
+          },
+        };
+      }),
+      tone: pinTone(lead),
+      at: { lat: at.lat, lng: at.lng },
+      screen: { x: spot.x + box.left, y: spot.y + box.top },
+    };
+    mapToolsStore.show("group");
+    entityHoverPreviewStore.hideNow();
+    if (md.current) {
+      map.easeTo({ center: at, padding: calculatePadding(true), duration: 500 });
+    }
+  }
+
+  // Ahead of the pin's own handler: a counted pin is several places.
+  $effect(() => {
+    const root = mapContainerEl;
+    if (!root) return;
+    const onPress = (event: MouseEvent | KeyboardEvent) => {
+      if (
+        event instanceof KeyboardEvent &&
+        event.key !== "Enter" &&
+        event.key !== " "
+      )
+        return;
+      const pin = (event.target as Element).closest(".map-entity-pin");
+      const pins = pin && pinGroups.get(pin);
+      if (!pins) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openPinGroup(pins);
+    };
+    // One place's card would be misleading over a pin that is several.
+    const onPoint = (event: PointerEvent) => {
+      if (pinGroups.has(event.target as Element) || mapToolsStore.groupOpen)
+        event.stopPropagation();
+    };
+    root.addEventListener("pointerenter", onPoint, true);
+    root.addEventListener("click", onPress, true);
+    root.addEventListener("keydown", onPress, true);
+    return () => {
+      root.removeEventListener("pointerenter", onPoint, true);
+      root.removeEventListener("click", onPress, true);
+      root.removeEventListener("keydown", onPress, true);
+    };
+  });
 
   function declutterPinLabels() {
     const root = mapContainerEl;
@@ -1724,13 +1850,22 @@
     const candidates: LabelCandidate[] = [];
     const pins: LabelRect[] = [];
     const anchorClasses = LABEL_ANCHORS.map((a) => `pin-label--${a}`);
-    spreadStackedPins(root);
+    groupStackedPins(root);
     for (const pin of root.querySelectorAll<HTMLElement>(".map-entity-pin")) {
       const label = pin.querySelector<HTMLElement>(".pin-label");
       if (!label) continue;
       label.classList.remove("pin-label--collided", ...anchorClasses);
       const pinRect = pin.getBoundingClientRect();
-      if (pinRect.width === 0) continue;
+      if (pinRect.width === 0 || pin.classList.contains("in-group")) continue;
+      if (pin.dataset.count) {
+        // Its count sticks out on the shoulder; names keep off that too.
+        pins.push({
+          left: pinRect.left + 16,
+          right: pinRect.right + 8,
+          top: pinRect.top - 9,
+          bottom: pinRect.top + 7,
+        });
+      }
       // Every pin is an obstacle, labelled or not: a name painted under a
       // neighbouring pin was the desktop overlap.
       pins.push(pinRect);
@@ -1791,6 +1926,11 @@
       queryStore.inputValue,
       queryStore.category,
       sidePanelStore.mobileSheetTop,
+      activeRouteStops,
+      jeepneyStore.nearStops,
+      jeepneyStore.listTab,
+      othersAsDots,
+      editChromeActive,
     ];
     scheduleLabelDeclutter();
     // The sheet slides for 320ms to its stop; labels under its final edge
@@ -2692,7 +2832,6 @@
    * than fighting the user for the camera; the bar's re-centre button takes
    * it back.
    */
-  const NAV_PITCH = 60;
   const NAV_ZOOM = 18;
   /** Plain let: edge detector for nav exit; must not be $state or it loops. */
   let wasNavigating = false;
@@ -2735,7 +2874,7 @@
       map.easeTo({
         center: coords,
         zoom: NAV_ZOOM,
-        pitch: NAV_PITCH,
+        pitch: 0,
         // Hold the current bearing when the device gives no heading, rather
         // than snapping north-up mid-walk.
         bearing,
@@ -2748,7 +2887,7 @@
 
   /**
    * After follow-mode ends, flatten north-up. Must NOT run on every boot:
-   * campus defaultCamera is pitched (pitch 60), and calling easeTo from this
+   * calling easeTo from this
    * effect while !navigating re-entered via zoom handlers →
    * effect_update_depth_exceeded (blank crash card).
    */
@@ -2801,7 +2940,7 @@
     const draw = () => {
       ensureJourneyLayers(map);
       ensureJourneyAltLayers(map);
-      applyJourneyPaint(map);
+      applyJourneyPaint(map, journey.kind === "transit");
       (
         map.getSource(JOURNEY_ALT_SOURCE_ID) as mapGl.GeoJSONSource | undefined
       )?.setData({
@@ -2834,7 +2973,7 @@
             },
             properties: {
               kind: leg.kind,
-              color: leg.kind === "ride" ? leg.color : JOURNEY_WALK_COLOR,
+              color: leg.kind === "ride" ? leg.color : null,
             },
           })),
       });
@@ -3030,6 +3169,7 @@
     const previousCursor = canvas.style.cursor;
     canvas.style.cursor = "crosshair";
     const handlePickClick = (event: mapGl.MapMouseEvent) => {
+      if (directionsStore.pickingOnMap) return; // the fixed pin decides
       if (event.originalEvent.target !== canvas) return;
       directionsStore.takePick({
         lat: event.lngLat.lat,
@@ -3048,83 +3188,221 @@
     };
   });
 
-  // #847: travel-time isochrone — while active, taps pick the origin point.
+  /** The place a tap lands on, when it is clearly one. */
+  const placeAt = (lat: number, lng: number) =>
+    nameOfSpot(data(), { lat, lng }, 40);
+
+  // A dropped pin, or the place a suggestion is about, comes into the strip
+  // of map its sheet leaves open.
   $effect(() => {
     const map = mapStore.mapInstance;
-    if (!map || !travelTimeStore.active) return;
+    const at =
+      droppedPinStore.at ??
+      (contributeStore.fromHub ? contributeStore.target?.at : undefined);
+    if (!map || !at) return;
+    const frame = requestAnimationFrame(() =>
+      map.easeTo({
+        center: [at.lng, at.lat],
+        padding: calculatePadding(untrack(() => md.current)),
+        duration: 500,
+      }),
+    );
+    return () => cancelAnimationFrame(frame);
+  });
 
+  // #847: walking time. While it waits for a start, the next tap is it.
+  $effect(() => {
+    const map = mapStore.mapInstance;
+    if (!map || !travelTimeStore.active || !travelTimeStore.choosing) return;
     const canvas = map.getCanvas();
-    const previousCursor = canvas.style.cursor;
     canvas.style.cursor = "crosshair";
-    const handleTravelTimeClick = (event: mapGl.MapMouseEvent) => {
-      // Beside measure route, only the first tap (the start point) is ours;
-      // later taps are measure waypoints.
-      if (measureRouteStore.active && travelTimeStore.origin) return;
-      travelTimeStore.setOrigin(event.lngLat.lat, event.lngLat.lng);
+    const pick = ({ lngLat }: mapGl.MapMouseEvent) => {
+      travelTimeStore.setOrigin(
+        lngLat.lat,
+        lngLat.lng,
+        placeAt(lngLat.lat, lngLat.lng),
+      );
     };
-
-    map.on("click", handleTravelTimeClick);
+    map.on("click", pick);
     return () => {
-      map.off("click", handleTravelTimeClick);
-      if (canvas.style.cursor === "crosshair") {
-        canvas.style.cursor = previousCursor;
-      }
+      map.off("click", pick);
+      canvas.style.cursor = "";
     };
   });
 
-  // #847: snap the tapped origin to the walk graph, run single-source
-  // Dijkstra, and paint every edge by walking minutes. The graph JSON is a
-  // lazy chunk loaded on first use.
+  // One run over the path network gives the time to every building and dorm,
+  // and the areas. The graph is a lazy chunk, loaded on first use.
+  let reach = $state.raw<{ graph: TravelGraph; seconds: Float64Array } | null>(
+    null,
+  );
   $effect(() => {
-    const map = mapStore.mapInstance;
-    const origin = travelTimeStore.active ? travelTimeStore.origin : null;
-    if (!map) return;
-
-    if (!origin) {
-      // Clear immediately — never queue clears on "load"/"styledata" (see the
-      // jeepney route effect below for the prod-only bug this avoids).
-      try {
-        clearTravelTimeLayers(map);
-      } catch {
-        // Style not ready yet, so nothing was drawn.
-      }
-      return;
-    }
-
+    const origin = travelTimeStore.origin;
+    void travelTimeStore.attempt;
+    const places = { buildings, dorms };
+    reach = null;
+    if (!origin) return;
     let cancelled = false;
     travelTimeStore.status = "loading";
     loadTravelGraph()
       .then((graph) => {
         if (cancelled) return;
-        const sourceNode = nearestNodeIndex(graph, origin.lat, origin.lng);
-        const { seconds } = dijkstra(graph, sourceNode, "walk");
-        const data = isochroneFeatures(graph, seconds);
-        const tryDraw = () => {
-          try {
-            ensureTravelTimeLayers(map);
-            const source = map.getSource(TRAVEL_TIME_SOURCE_ID) as
-              | mapGl.GeoJSONSource
-              | undefined;
-            source?.setData(data);
-            return true;
-          } catch {
-            return false;
-          }
-        };
-        if (!tryDraw()) {
-          const onStyleData = () => {
-            if (cancelled || tryDraw()) map.off("styledata", onStyleData);
-          };
-          map.on("styledata", onStyleData);
+        const start = nearestNodeIndex(graph, origin.lat, origin.lng);
+        const gap = distanceMeters(
+          { lat: origin.lat, lon: origin.lng },
+          { lat: graph.lat[start] ?? 0, lon: graph.lng[start] ?? 0 },
+        );
+        if (gap > ENDPOINT_SNAP_TOLERANCE_METERS) {
+          travelTimeStore.status = "outside";
+          travelTimeStore.reached = [];
+          return;
         }
+        const { seconds } = dijkstra(graph, start, "walk");
+        const place = (
+          kind: "building" | "dorm",
+          name: string,
+          lat: number | null,
+          lng: number | null,
+        ) => {
+          if (lat === null || lng === null) return [];
+          const time = seconds[nearestNodeIndex(graph, lat, lng)];
+          if (time === undefined || time > Math.max(...WALK_LIMITS) * 60) {
+            return [];
+          }
+          const minutes = Math.max(1, Math.round(time / 60));
+          return [{ kind, name, lat, lng, minutes }];
+        };
+        travelTimeStore.reached = [
+          ...places.buildings.flatMap((row) =>
+            place("building", row.buildingName, row.lat, row.lon),
+          ),
+          ...places.dorms.flatMap((row) =>
+            place("dorm", row.dormName, row.lat, row.lon),
+          ),
+        ].sort((a, b) => a.minutes - b.minutes || a.name.localeCompare(b.name));
+        reach = { graph, seconds };
         travelTimeStore.status = "ready";
       })
       .catch((error) => {
-        console.warn("travel-time graph load failed", error);
+        console.warn("walking-time graph load failed", error);
         if (!cancelled) travelTimeStore.status = "error";
       });
     return () => {
       cancelled = true;
+    };
+  });
+
+  $effect(() => {
+    const map = mapStore.mapInstance;
+    const origin = travelTimeStore.origin;
+    const limit = travelTimeStore.limit;
+    const found = reach;
+    if (!map) return;
+    if (!found || !origin) {
+      // Clear now, never on "load" or "styledata" (see the jeepney note below).
+      try {
+        clearReach(map);
+      } catch {
+        // Style not ready yet, so nothing was drawn.
+      }
+      return;
+    }
+    const picture = reachImage(
+      found.graph,
+      found.seconds,
+      origin,
+      WALK_LIMITS.filter((minutes) => minutes <= limit),
+    );
+    if (!picture) return;
+    const tryDraw = () => {
+      try {
+        clearReach(map);
+        map.addSource(REACH_SOURCE_ID, { type: "image", ...picture });
+        map.addLayer({
+          id: REACH_SOURCE_ID,
+          type: "raster",
+          source: REACH_SOURCE_ID,
+          paint: { "raster-fade-duration": 0 },
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const radius = limit * 60 * (WALK_KPH / 3.6) * 0.8;
+    const latSpan = radius / 111_320;
+    const lngSpan = latSpan / Math.cos((origin.lat * Math.PI) / 180);
+    const frame = requestAnimationFrame(() =>
+      map.fitBounds(
+        [
+          [origin.lng - lngSpan, origin.lat - latSpan],
+          [origin.lng + lngSpan, origin.lat + latSpan],
+        ],
+        { padding: toolPadding(map), duration: 900 },
+      ),
+    );
+    if (tryDraw()) return () => cancelAnimationFrame(frame);
+    const onStyleData = () => {
+      if (tryDraw()) map.off("styledata", onStyleData);
+    };
+    map.on("styledata", onStyleData);
+    return () => {
+      cancelAnimationFrame(frame);
+      map.off("styledata", onStyleData);
+    };
+  });
+
+  /** What the tool's own panel leaves of the map. */
+  function toolPadding(map: mapGl.MapLibreMap): mapGl.PaddingOptions {
+    const panel = document
+      .querySelector("#map-tools-panel")
+      ?.getBoundingClientRect();
+    const gap = 16;
+    return paddingForFit(map, {
+      top: md.current ? 64 : 80,
+      right: gap,
+      bottom: gap + (md.current && panel ? window.innerHeight - panel.top : 0),
+      left: gap + (!md.current && panel ? panel.right : 0),
+    });
+  }
+
+  // Minute labels, nearest first. One with no room is a dot, and a dot that
+  // would sit on a label is left out.
+  let crowdedReach = $state.raw(new Map<string, "dot" | "hidden">());
+  $effect(() => {
+    const map = mapStore.mapInstance;
+    const limit = travelTimeStore.limit;
+    const places = travelTimeStore.reached.filter(
+      (place) => place.minutes <= limit,
+    );
+    if (!map || places.length === 0) return;
+    const sort = () => {
+      const labels: { x: number; y: number }[] = [];
+      const near = (
+        at: { x: number; y: number },
+        width: number,
+        height: number,
+      ) =>
+        labels.some(
+          (label) =>
+            Math.abs(label.x - at.x) < width &&
+            Math.abs(label.y - at.y) < height,
+        );
+      const crowded = places.flatMap((place) => {
+        const at = map.project([place.lng, place.lat]);
+        if (near(at, 50, 27)) {
+          return [{ key: `${place.kind}:${place.name}`, at }];
+        }
+        labels.push(at);
+        return [];
+      });
+      crowdedReach = new Map(
+        crowded.map(({ key, at }) => [key, near(at, 31, 19) ? "hidden" : "dot"]),
+      );
+    };
+    sort();
+    map.on("moveend", sort);
+    return () => {
+      map.off("moveend", sort);
     };
   });
 
@@ -3137,11 +3415,10 @@
     const previousCursor = canvas.style.cursor;
     canvas.style.cursor = "crosshair";
     const handleMeasureClick = (event: mapGl.MapMouseEvent) => {
-      // Pin taps bubble here too; their own handler adds that waypoint.
+      // A tap on a numbered point opens it instead.
       if (event.originalEvent.target !== canvas) return;
-      // Walking time is still waiting for its start point: this tap is that.
-      if (travelTimeStore.active && !travelTimeStore.origin) return;
-      measureRouteStore.addWaypoint(event.lngLat.lat, event.lngLat.lng);
+      const { lat, lng } = event.lngLat;
+      measureRouteStore.addWaypoint(lat, lng, placeAt(lat, lng));
     };
 
     map.on("click", handleMeasureClick);
@@ -3169,13 +3446,22 @@
       } catch {
         // Style not ready yet, so nothing was drawn.
       }
-      return;
+      if (!active || waypoints.length === 0) return;
     }
 
     let cancelled = false;
     loadTravelGraph()
       .then((graph) => {
         if (cancelled) return;
+        measureRouteStore.outside = waypoints.some((point) => {
+          const node = nearestNodeIndex(graph, point.lat, point.lng);
+          const gap = distanceMeters(
+            { lat: point.lat, lon: point.lng },
+            { lat: graph.lat[node] ?? 0, lon: graph.lng[node] ?? 0 },
+          );
+          return gap > ENDPOINT_SNAP_TOLERANCE_METERS;
+        });
+        if (waypoints.length < 2) return;
         // Snap per mode: drive/cycle skip nodes their filters cannot leave,
         // so a tap beside a footpath still measures along the nearest road.
         const modes: TravelMode[] = ["walk", "cycle", "drive"];
@@ -3207,19 +3493,28 @@
             summaries[legMode].push(
               route ? { seconds: route.seconds, meters: route.meters } : null,
             );
-            if (legMode === mode && route && route.coordinates.length > 1) {
+            if (legMode !== mode) continue;
+            const drawn =
+              route ??
+              shortestPath(
+                graph,
+                nodesByMode.walk[i],
+                nodesByMode.walk[i + 1],
+                "walk",
+              );
+            if (drawn && drawn.coordinates.length > 1) {
               legFeatures.features.push({
                 type: "Feature",
-                geometry: { type: "LineString", coordinates: route.coordinates },
-                properties: { leg: i },
+                geometry: {
+                  type: "LineString",
+                  coordinates: drawn.coordinates,
+                },
+                properties: route ? { leg: i } : { leg: i, missing: true },
               });
             }
           }
         }
-        measureRouteStore.setResults(
-          nodes.map((n) => ({ lat: graph.lat[n], lng: graph.lng[n] })),
-          summaries,
-        );
+        measureRouteStore.setResults(summaries);
         const tryDraw = () => {
           try {
             ensureMeasureRouteLayers(map);
@@ -3344,6 +3639,226 @@
     }
   });
 
+  // Every campus route at once, each in its own color and dash, while choosing
+  // one and around an open stop. An open route has the map to itself.
+  const showJeepNetwork = $derived(
+    jeepneyStore.layerActive &&
+      (jeepneyStore.selectedRouteId === null ||
+        jeepneyStore.selectedStopIndex !== null),
+  );
+  const campusRoutes = $derived(
+    transitStore.routes.filter((route) => transitRouteKind(route) === "campus"),
+  );
+  // Lengths are in line widths; the round caps add one more.
+  const JEEP_DASHES = {
+    solid: null,
+    dashed: [3, 2.25],
+    dotted: [0, 2.1],
+    "dash-dot": [4, 2, 0, 2],
+  };
+
+  function jeepNetworkLayerIds(map: mapGl.MapLibreMap) {
+    return map
+      .getStyle()
+      .layers.map((layer) => layer.id)
+      .filter((id) => id.startsWith(JEEP_NETWORK_SOURCE_ID));
+  }
+
+  function clearJeepNetwork(map: mapGl.MapLibreMap) {
+    for (const id of jeepNetworkLayerIds(map)) map.removeLayer(id);
+    if (map.getSource(JEEP_NETWORK_SOURCE_ID)) {
+      map.removeSource(JEEP_NETWORK_SOURCE_ID);
+    }
+  }
+
+  function drawJeepNetwork(
+    map: mapGl.MapLibreMap,
+    routes: JeepneyRoute[],
+    openId: string | null,
+  ) {
+    clearJeepNetwork(map);
+    const drawn = routes.filter((route) => route.id !== openId);
+    map.addSource(JEEP_NETWORK_SOURCE_ID, {
+      type: "geojson",
+      data: {
+        type: "FeatureCollection",
+        features: drawn.flatMap((route): GeoJSON.Feature[] => {
+          const { line } = routeGeometry(route);
+          const properties = {
+            routeId: route.id,
+            color: routeDisplay(route).color,
+          };
+          return [
+            ...(line
+              ? [{ type: "Feature" as const, geometry: line, properties }]
+              : []),
+            ...boardableStops(route).map((stop, stopIndex) => ({
+              type: "Feature" as const,
+              geometry: {
+                type: "Point" as const,
+                coordinates: [stop.lon, stop.lat],
+              },
+              properties: { ...properties, stopIndex },
+            })),
+          ];
+        }),
+      },
+    });
+    const ring = THEME_TOKENS[getResolvedTheme()]["pin-ring"];
+    // Under the open route, which was drawn first.
+    const before = map.getLayer(JEEPNEY_ROUTE_LAYER_CASING_ID)
+      ? JEEPNEY_ROUTE_LAYER_CASING_ID
+      : undefined;
+    for (const casing of [true, false]) {
+      for (const route of drawn) {
+        const dash = JEEP_DASHES[routeDisplay(route).line];
+        map.addLayer(
+          {
+            id: `${JEEP_NETWORK_SOURCE_ID}-${route.id}${casing ? "-casing" : ""}`,
+            type: "line",
+            source: JEEP_NETWORK_SOURCE_ID,
+            filter: [
+              "all",
+              ["==", ["geometry-type"], "LineString"],
+              ["==", ["get", "routeId"], route.id],
+            ],
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: {
+              "line-color": casing ? ring : ["get", "color"],
+              "line-width": casing ? 8 : 4,
+              ...(dash && !casing ? { "line-dasharray": dash } : {}),
+            },
+          },
+          before,
+        );
+      }
+    }
+    map.addLayer(
+      {
+        id: JEEP_NETWORK_STOPS_ID,
+        type: "circle",
+        source: JEEP_NETWORK_SOURCE_ID,
+        filter: ["==", ["geometry-type"], "Point"],
+        minzoom: 15,
+        paint: {
+          "circle-radius": 4.5,
+          "circle-color": "#ffffff",
+          "circle-stroke-color": ["get", "color"],
+          "circle-stroke-width": 2.5,
+        },
+      },
+      before,
+    );
+  }
+
+  $effect(() => {
+    const map = mapStore.mapInstance;
+    const routes = campusRoutes;
+    const openId = jeepneyStore.selectedRouteId;
+    if (!map) return;
+    if (!showJeepNetwork) {
+      // Clear now, never queued: see the note on the route line below.
+      try {
+        clearJeepNetwork(map);
+      } catch {
+        // Style not ready yet, so nothing was drawn.
+      }
+      return;
+    }
+    const tryDraw = () => {
+      try {
+        drawJeepNetwork(map, routes, openId);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    if (tryDraw()) return;
+    const onStyleData = () => {
+      if (tryDraw()) map.off("styledata", onStyleData);
+    };
+    map.on("styledata", onStyleData);
+    return () => {
+      map.off("styledata", onStyleData);
+    };
+  });
+
+  // A tap on any ring opens that stop.
+  $effect(() => {
+    const map = mapStore.mapInstance;
+    if (!map || !showJeepNetwork) return;
+    const open = (event: mapGl.MapLayerMouseEvent) => {
+      const { routeId, stopIndex } = event.features?.[0]?.properties ?? {};
+      if (typeof routeId !== "string" || typeof stopIndex !== "number") return;
+      if (directionsStore.active || measureRouteStore.active) return;
+      jeepneyStore.openRouteOnMap(routeId);
+      jeepneyStore.openStop(stopIndex);
+    };
+    map.on("click", JEEP_NETWORK_STOPS_ID, open);
+    return () => {
+      map.off("click", JEEP_NETWORK_STOPS_ID, open);
+    };
+  });
+
+  // Each tab of the list frames what it lists.
+  $effect(() => {
+    const map = mapStore.mapInstance;
+    const tab = jeepneyStore.listTab;
+    if (
+      !map ||
+      queryStore.category !== "browse" ||
+      queryStore.queryValue !== "jeepney" ||
+      jeepneyStore.selectedRouteId !== null
+    ) {
+      return;
+    }
+    const stops =
+      tab === "near"
+        ? nearJeepStops.map(({ stop }) => stop)
+        : tab === "away"
+          ? awayJeepStops
+          : untrack(() => campusRoutes).flatMap((route) => route.stops);
+    const you = tab === "near" ? locationStore.coords : null;
+    const bounds = pointsBounds([
+      ...stops.map((stop): [number, number] => [stop.lon, stop.lat]),
+      ...(you ? [[you[0], you[1]] as [number, number]] : []),
+    ]);
+    if (!bounds || stops.length === 0) return;
+    const frame = requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        map.fitBounds(bounds, {
+          padding: visibleMapPadding(map, { tallPins: tab !== "campus" }),
+          maxZoom: 16.5,
+          duration: 900,
+        }),
+      ),
+    );
+    return () => cancelAnimationFrame(frame);
+  });
+
+  const nearJeepStops = $derived(
+    jeepneyStore.nearStops.flatMap(({ routeId, stopIndex }) => {
+      const route = transitStore.displayRoute(routeId);
+      const stop = route?.stops[stopIndex];
+      return route && stop ? [{ route, stop, stopIndex }] : [];
+    }),
+  );
+  /** Where rides out of town start, each place once. */
+  const awayJeepStops = $derived(
+    OUT_OF_TOWN_ROUTES.flatMap(
+      ({ id }) => transitStore.getRoute(id)?.stops[0] ?? [],
+    ).filter(
+      (stop, i, all) =>
+        all.findIndex((other) => distanceMeters(other, stop) < 120) === i,
+    ),
+  );
+  const listingJeeps = $derived(
+    jeepneyStore.layerActive &&
+      jeepneyStore.selectedRouteId === null &&
+      queryStore.category === "browse" &&
+      queryStore.queryValue === "jeepney",
+  );
+
   $effect(() => {
     const selectedId = jeepneyStore.selectedRouteId;
     const map = mapStore.mapInstance;
@@ -3369,7 +3884,7 @@
 
     activeRouteId = route.id;
     activeRouteStops = route.stops;
-    activeRouteColor = route.color;
+    activeRouteColor = routeDisplay(route).color;
     activeRouteIsLoop = isLoopRoute(route);
     activeRouteStopNoun = transitStopNoun(route);
 
@@ -3385,10 +3900,8 @@
     const { line: listedLine, source: geometrySource } = routeGeometry(listed);
     const reversed = transitStore.isReversed(route.id);
     const line = reversed ? reverseLine(listedLine) : listedLine;
-    const codes = ROUTE_LINE_CODES[route.id] ?? [];
-    const code = (reversed ? codes[1] : undefined) ?? codes[0] ?? "";
     const draw = () => {
-      ensureJeepneyRouteLayers(map, route.color, geometrySource);
+      ensureJeepneyRouteLayers(map, activeRouteColor, geometrySource);
       const source = map.getSource(JEEPNEY_ROUTE_SOURCE_ID) as
         | mapGl.GeoJSONSource
         | undefined;
@@ -3399,7 +3912,7 @@
               {
                 type: "Feature",
                 geometry: line,
-                properties: { routeId: route.id, geometrySource, code },
+                properties: { routeId: route.id, geometrySource },
               },
             ]
           : [],
@@ -3545,7 +4058,6 @@
           map.flyTo({
             center: [currentBuilding.lon, currentBuilding.lat],
             zoom: 18,
-            pitch: 60,
             padding: calculatePadding(md.current),
             duration: 1500,
           });
@@ -3578,7 +4090,6 @@
                 currentRoom.value.building.lat,
               ],
               zoom: 18,
-              pitch: 60,
               padding: calculatePadding(md.current),
               duration: 1500,
             });
@@ -3592,7 +4103,6 @@
           map.flyTo({
             center: [currentDorm.lon, currentDorm.lat],
             zoom: 18,
-            pitch: 60,
             padding: calculatePadding(md.current),
             duration: 1500,
           });
@@ -3603,27 +4113,23 @@
         if (currentEvent) focusMapOnEvent(map, currentEvent);
       } else if (category === "organization") {
         if (!loaded) return;
-        mapViewStore.showOrgs = true;
         const currentOrg = organizations.find((org) => org.name === value);
         const position = currentOrg ? organizationPosition(currentOrg) : null;
         if (position) {
           map.flyTo({
             center: [position.lon, position.lat],
             zoom: 18,
-            pitch: 60,
             padding: calculatePadding(md.current),
             duration: 1500,
           });
         }
       } else if (category === "place") {
         if (!loaded) return;
-        mapViewStore.showPlaces = true;
         const currentPlace = places.find((place) => place.name === value);
         if (currentPlace?.lon != null && currentPlace.lat != null) {
           map.flyTo({
             center: [currentPlace.lon, currentPlace.lat],
             zoom: 18,
-            pitch: 60,
             padding: calculatePadding(md.current),
             duration: 1500,
           });
@@ -4046,10 +4552,8 @@
     return linkedActiveEventDormIds.has(dormId);
   }
 
-  // "My classes" highlight (#see MapViewStore.highlightMyBuildings): mark the
-  // buildings hosting the active planner plan's classes with a ring and an
-  // always-on label. It is on by default now, so it marks rather than dims:
-  // fading the rest of campus for everyone with a plan would hide the map.
+  // "My classes" in Layers: the buildings hosting the active plan's classes
+  // stand out as chosen pins and every other place turns into a dot.
   const activePlannerRoomCodes = $derived(
     plannerRoomCodes(plannerStore.activePlan?.sections ?? []),
   );
@@ -4060,6 +4564,27 @@
   $effect(() => {
     if (!mapViewStore.highlightMyBuildings) return;
     void plannerBuildingsStore.load(activePlannerRoomCodes);
+  });
+
+  // Turning it on shows every one of them at once.
+  $effect(() => {
+    const map = mapStore.mapInstance;
+    const ids = plannerBuildingsStore.buildingIds;
+    if (!map || !classHighlightActive || ids.size === 0) return;
+    const bounds = pointsBounds(
+      untrack(() => buildings)
+        .filter((building) => ids.has(building.id))
+        .map((building): [number, number] => [building.lon, building.lat]),
+    );
+    if (!bounds) return;
+    const frame = requestAnimationFrame(() =>
+      map.fitBounds(bounds, {
+        padding: visibleMapPadding(map, { tallPins: true }),
+        maxZoom: 17,
+        duration: 900,
+      }),
+    );
+    return () => cancelAnimationFrame(frame);
   });
 
   function isMyClassBuilding(buildingId: number): boolean {
@@ -4162,7 +4687,12 @@
 <svelte:window onkeydown={handleMapEditKeydown} />
 
 <div class="map-shell">
-  <div class="map-container" bind:this={mapContainerEl}>
+  <div
+    class="map-container"
+    class:others-as-dots={othersAsDots}
+    class:tool-open={travelTimeStore.active || measureRouteStore.active}
+    bind:this={mapContainerEl}
+  >
     {#if eventPlacementStore.active}
       <EventPlacementImageField />
     {/if}
@@ -4182,7 +4712,6 @@
         {#if locationStore.coords}
           <UserLocationMarker lngLat={locationStore.coords} />
         {/if}
-        <DroppedPinMarker />
         {#if directionsStore.active}
           {#if directionsStore.originFixed && directionsStore.origin}
             <Marker
@@ -4195,49 +4724,97 @@
               ></div>
             </Marker>
           {/if}
-          {#if directionsStore.destination?.dropped}
+          {#each directionsStore.waypoints as stop, i (`dir-wp-${i}-${stop.lat}-${stop.lng}`)}
+            <Marker lngLat={[stop.lng, stop.lat]} anchor="bottom">
+              <TripPin label={stop.label} number={i + 1} />
+            </Marker>
+          {/each}
+          {#if directionsStore.destination}
             <Marker
               lngLat={[
                 directionsStore.destination.lng,
                 directionsStore.destination.lat,
               ]}
+              anchor="bottom"
             >
-              <div
-                class="addition-draft-pin"
-                role="img"
-                aria-label="Destination: dropped pin"
-              ></div>
+              <TripPin
+                last
+                label={directionsStore.destination.label}
+                number={directionsStore.waypoints.length > 0
+                  ? directionsStore.waypoints.length + 1
+                  : undefined}
+              />
             </Marker>
           {/if}
-          {#each directionsStore.waypoints as stop, i (`dir-wp-${i}-${stop.lat}-${stop.lng}`)}
-            <Marker lngLat={[stop.lng, stop.lat]}>
-              <button
-                type="button"
-                class="directions-waypoint"
-                aria-label={`Stop ${i + 1}: ${stop.label}. Remove stop.`}
-                onclick={() => void directionsStore.removeWaypoint(i)}
-              >
-                {i + 1}
-              </button>
+        {/if}
+        {#if mapToolsStore.groupOpen && mapToolsStore.group}
+          {@const { at, places, tone } = mapToolsStore.group}
+          <Marker lngLat={[at.lng, at.lat]} anchor="bottom">
+            <div
+              style:--pin={tone === "building"
+                ? undefined
+                : tone === "dorm" || tone === "private"
+                  ? "var(--theme-pin-dorm)"
+                  : "var(--theme-pin-place)"}
+            >
+              <TripPin
+                last
+                label={`${places.length} places close together`}
+                glyph={PIN_KINDS[tone]?.glyph}
+                count={places.length}
+              />
+            </div>
+          </Marker>
+        {/if}
+        {#if mapToolsStore.open && mapToolsStore.page === "suggest" && contributeStore.fromHub && contributeStore.target?.at}
+          {@const place = contributeStore.target}
+          <Marker lngLat={[place.at?.lng ?? 0, place.at?.lat ?? 0]} anchor="bottom">
+            <TripPin
+              last
+              label={place.name}
+              glyph={place.entityType === "dorm"
+                ? "dorm"
+                : place.entityType === "place"
+                  ? "establishment"
+                  : "school"}
+            />
+          </Marker>
+        {/if}
+        {#if droppedPinStore.at}
+          <Marker
+            lngLat={[droppedPinStore.at.lng, droppedPinStore.at.lat]}
+            anchor="bottom"
+          >
+            <TripPin last spot label="Dropped pin" />
+          </Marker>
+        {/if}
+        {#if travelTimeStore.origin && !travelTimeStore.choosing}
+          {#if travelTimeStore.origin.label !== "Your location"}
+            <Marker
+              lngLat={[travelTimeStore.origin.lng, travelTimeStore.origin.lat]}
+              anchor="bottom"
+            >
+              <TripPin last label={travelTimeStore.origin.label} size="medium" />
+            </Marker>
+          {/if}
+          {#each travelTimeStore.reached.filter((place) => place.minutes <= travelTimeStore.limit) as place (`${place.kind}:${place.name}`)}
+            <Marker lngLat={[place.lng, place.lat]}>
+              <MinutePin
+                {place}
+                crowded={crowdedReach.get(`${place.kind}:${place.name}`)}
+              />
             </Marker>
           {/each}
         {/if}
         {#if measureRouteStore.active}
-          {#each measureRouteStore.waypoints as waypoint, i (i)}
-            {@const snapped =
-              measureRouteStore.snapped.length ===
-              measureRouteStore.waypoints.length
-                ? measureRouteStore.snapped[i]
-                : waypoint}
-            <Marker lngLat={{ lng: snapped.lng, lat: snapped.lat }}>
-              <button
-                type="button"
-                class="measure-waypoint"
-                aria-label={`Remove waypoint ${i + 1}`}
-                onclick={() => measureRouteStore.removeWaypoint(i)}
-              >
-                {i + 1}
-              </button>
+          {#each measureRouteStore.waypoints as point, i (i)}
+            <Marker lngLat={{ lng: point.lng, lat: point.lat }} anchor="bottom">
+              <TripPin
+                number={i + 1}
+                label={point.label}
+                size={measureRouteStore.selected === i ? "chosen" : "medium"}
+                onclick={() => measureRouteStore.select(i)}
+              />
             </Marker>
           {/each}
         {/if}
@@ -4589,12 +5166,43 @@
                       )
                         ? "school"
                         : "building"}
-                      size={20}
+                      size={17}
                     />
                   </MapEntityPin>
                 </Marker>
               {/key}
             {/if}
+          {/each}
+        {/if}
+        {#if listingJeeps && jeepneyStore.listTab !== "campus"}
+          {@const pins =
+            jeepneyStore.listTab === "near"
+              ? nearJeepStops.map(({ route, stop, stopIndex }) => ({
+                  stop,
+                  color: routeDisplay(route).color,
+                  open: () => {
+                    jeepneyStore.openRouteOnMap(route.id);
+                    jeepneyStore.openStop(stopIndex);
+                  },
+                }))
+              : awayJeepStops.map((stop) => ({
+                  stop,
+                  color: "var(--theme-pin-place)",
+                  open: undefined,
+                }))}
+          {#each pins as pin (`${pin.color}:${pin.stop.lat},${pin.stop.lon}`)}
+            <Marker lngLat={[pin.stop.lon, pin.stop.lat]}>
+              <MapEntityPin
+                tone="stop"
+                active
+                balloon="medium"
+                label={pin.stop.name}
+                color={pin.color}
+                onclick={pin.open}
+              >
+                <PinGlyph name="jeep" size={17} />
+              </MapEntityPin>
+            </Marker>
           {/each}
         {/if}
         {#if activeRouteId}
@@ -4607,27 +5215,36 @@
               jeepneyStore.selectedStopIndex === i ||
               (i === 0 && jeepneyStore.selectedStopIndex === loopEnd)}
             {#if i !== loopEnd}
+            {@const boardHere =
+              jeepneyStore.selectedStopIndex === null &&
+              jeepneyStore.nearStops[0]?.routeId === activeRouteId &&
+              jeepneyStore.nearStops[0]?.stopIndex === i}
             <Marker lngLat={[stop.lon, stop.lat]}>
-              <button
-                type="button"
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div
                 class="jeepney-stop-pin"
-                class:jeepney-stop-pin--hovered={isHovered}
                 class:jeepney-stop-pin--selected={isSelected}
-                style:--stop-color={darkenForWhiteText(activeRouteColor)}
-                aria-label={`${activeRouteStopNoun} ${i + 1}: ${stop.name}`}
-                aria-pressed={isSelected}
-                onclick={(event) => {
-                  event.stopPropagation();
-                  jeepneyStore.openStop(i);
-                }}
                 onmouseenter={() => jeepneyStore.setHoveredStop(i)}
                 onmouseleave={() => jeepneyStore.setHoveredStop(null)}
-                onfocus={() => jeepneyStore.setHoveredStop(i)}
-                onblur={() => jeepneyStore.setHoveredStop(null)}
               >
-                <span class="stop-index" aria-hidden="true">{i + 1}</span>
-                <span class="stop-label" transition:fade>{stop.name}</span>
-              </button>
+                <MapEntityPin
+                  tone="stop"
+                  label={stop.name}
+                  ariaLabel={`${activeRouteStopNoun} ${i + 1}: ${stop.name}`}
+                  color={activeRouteColor}
+                  active={isSelected || boardHere}
+                  balloon={isSelected ? "chosen" : "medium"}
+                  hovered={isHovered}
+                  labelVisible={isHovered ||
+                    jeepneyStore.selectedStopIndex === null}
+                  onclick={(event) => {
+                    event.stopPropagation();
+                    jeepneyStore.openStop(i);
+                  }}
+                >
+                  <PinGlyph name="jeep" size={17} />
+                </MapEntityPin>
+              </div>
             </Marker>
             {/if}
           {/each}
@@ -4690,7 +5307,7 @@
                       handleDormPinPointerEnter(dorm, editKey, event)}
                     onpointerleave={() => handleDormPinPointerLeave(editKey)}
                   >
-                    <PinGlyph name="dorm" size={18} />
+                    <PinGlyph name="dorm" size={17} />
                   </MapEntityPin>
                 </Marker>
               {/key}
@@ -4728,9 +5345,9 @@
                   onpointerleave={handleDetailPinPointerLeave}
                 >
                   {#if isLandmarkPlace(place)}
-                    <PinGlyph name="landmark" size={16} />
+                    <PinGlyph name="landmark" size={17} />
                   {:else}
-                    <PinGlyph name="establishment" size={16} />
+                    <PinGlyph name="establishment" size={17} />
                   {/if}
                 </MapEntityPin>
               </Marker>
@@ -4764,9 +5381,9 @@
                 onpointerleave={handleDetailPinPointerLeave}
               >
                 {#if isStudentOrganization(org.category)}
-                  <PinGlyph name="organization" size={16} />
+                  <PinGlyph name="organization" size={17} />
                 {:else}
-                  <PinGlyph name="office" size={16} />
+                  <PinGlyph name="office" size={17} />
                 {/if}
               </MapEntityPin>
             </Marker>
@@ -5294,47 +5911,7 @@
     background: var(--theme-accent-fill, #5f0d0f);
   }
 
-  .measure-waypoint {
-    display: flex;
-    width: 1.5rem;
-    height: 1.5rem;
-    align-items: center;
-    justify-content: center;
-    border: 2px solid white;
-    border-radius: 50%;
-    background-color: #7c3aed;
-    color: white;
-    font-size: 0.75rem;
-    font-weight: 700;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
-    cursor: pointer;
-    position: relative;
-    z-index: 71;
-  }
-
-  .measure-waypoint:focus-visible {
-    outline: 2px solid white;
-    outline-offset: 1px;
-  }
-
   /* Numbered intermediate stops while Get Directions is open (#966). */
-  .directions-waypoint {
-    display: flex;
-    width: 1.5rem;
-    height: 1.5rem;
-    align-items: center;
-    justify-content: center;
-    border: 2px solid white;
-    border-radius: 50%;
-    background-color: var(--color-brand, var(--theme-accent-fill, #8d1437));
-    color: white;
-    font-size: 0.75rem;
-    font-weight: 700;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
-    cursor: pointer;
-    position: relative;
-    z-index: 72;
-  }
 
   .directions-waypoint:focus-visible {
     outline: 2px solid white;
@@ -5344,9 +5921,9 @@
   .directions-origin-pin {
     width: 1rem;
     height: 1rem;
-    border: 3px solid var(--color-brand, var(--theme-accent-text, #8d1437));
+    border: 3px solid var(--theme-pin-class);
     border-radius: 50%;
-    background-color: var(--theme-surface, white);
+    background-color: var(--theme-pin-ring);
     box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
     position: relative;
     z-index: 71;
@@ -5689,7 +6266,7 @@
     text-transform: uppercase;
   }
 
-  @media (max-width: 48rem) {
+  @media (max-width: 47.99rem) {
     .event-edit-pin {
       min-height: 3.35rem;
       padding-right: 0.42rem;
@@ -5824,89 +6401,4 @@
     }
   }
 
-  .jeepney-stop-pin {
-    --stop-color: #dc2626;
-    all: unset;
-    box-sizing: border-box;
-    width: 1.4rem;
-    height: 1.4rem;
-    border-radius: 50%;
-    background-color: var(--stop-color);
-    border: 2px solid white;
-    color: white;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.75rem;
-    font-weight: 700;
-    line-height: 1;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.35);
-    cursor: pointer;
-    position: relative;
-    z-index: 50;
-    touch-action: manipulation;
-    transition:
-      transform 0.15s ease,
-      box-shadow 0.15s ease;
-  }
-
-  .jeepney-stop-pin:hover,
-  .jeepney-stop-pin--hovered,
-  .jeepney-stop-pin--selected,
-  .jeepney-stop-pin:focus-visible {
-    transform: scale(1.12);
-    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.4);
-  }
-
-  .jeepney-stop-pin--selected {
-    z-index: 52;
-    outline: 2px solid white;
-    outline-offset: 2px;
-  }
-
-  .jeepney-stop-pin:focus-visible {
-    outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
-    outline-offset: 2px;
-  }
-
-  /* 44px touch target around the 22px pin; the pin itself stays small so
-     close stops still read as separate dots. */
-  .jeepney-stop-pin::before {
-    content: "";
-    position: absolute;
-    inset: -0.6875rem;
-    border-radius: 50%;
-  }
-
-  .jeepney-stop-pin .stop-index {
-    pointer-events: none;
-  }
-
-  .jeepney-stop-pin .stop-label {
-    position: absolute;
-    bottom: calc(100% + 0.4rem);
-    left: 50%;
-    translate: -50% 0;
-    background-color: var(--theme-surface, white);
-    color: var(--theme-text, hsl(0, 0%, 15%));
-    border-radius: 0.5rem;
-    padding: 0.25rem 0.5rem;
-    font-size: 0.75rem;
-    font-weight: 600;
-    white-space: nowrap;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
-    opacity: 0;
-    transition: opacity 0.15s;
-    pointer-events: none;
-    max-width: min(14rem, calc(100vw - 2rem));
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .jeepney-stop-pin:hover .stop-label,
-  .jeepney-stop-pin--hovered .stop-label,
-  .jeepney-stop-pin--selected .stop-label,
-  .jeepney-stop-pin:focus-visible .stop-label {
-    opacity: 1;
-  }
 </style>

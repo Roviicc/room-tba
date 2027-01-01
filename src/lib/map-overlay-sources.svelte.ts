@@ -46,15 +46,7 @@ export function mapIsBare(): boolean {
   );
 }
 
-/** The bottom-band tool card (legend, measure panel) is visible. */
-function toolCardVisible() {
-  return (
-    MAP_SCREENS.has(sidebarStore.panelOpen) &&
-    sidePanelStore.mobileSheetSnap === "closed"
-  );
-}
-
-const openLayers = () => mapToolsStore.openSection("view");
+const openLayers = () => mapToolsStore.show("layers");
 
 const dayRouted = () =>
   scheduleRouteStore.routedWeekday !== null &&
@@ -70,8 +62,7 @@ export const APP_MAP_OVERLAYS: MapOverlay[] = [
     isActive: () => jeepneyStore.drawnRoute !== null,
     ownerOpen: () =>
       isRoutePanelQuery(queryStore.category, queryStore.queryValue) ||
-      jeepneyStore.selectedStopIndex !== null ||
-      mapToolsStore.open,
+      jeepneyStore.selectedStopIndex !== null,
     clear: () => jeepneyStore.clearDrawnRoute(),
     reopen: () => {
       const id = jeepneyStore.drawnRoute?.id;
@@ -86,9 +77,9 @@ export const APP_MAP_OVERLAYS: MapOverlay[] = [
     kind: "route",
     label: () => "Class route",
     isActive: dayRouted,
-    ownerOpen: () => sidebarStore.panelOpen === "today" || mapToolsStore.open,
+    ownerOpen: () => sidebarStore.panelOpen === "today",
     clear: () => scheduleRouteStore.clearRoute(),
-    reopen: () => mapToolsStore.openSection("schedule"),
+    reopen: () => sidebarStore.changeOpened("today"),
   },
   {
     // /route/<from>/<to> links draw a walk with no panel at all.
@@ -107,28 +98,38 @@ export const APP_MAP_OVERLAYS: MapOverlay[] = [
     kind: "tool",
     label: () => "Walking time",
     isActive: () => travelTimeStore.active,
-    ownerOpen: toolCardVisible,
+    ownerOpen: () => mapToolsStore.open && mapToolsStore.page === "walking",
     clear: () => travelTimeStore.disable(),
-    reopen: openLayers,
+    reopen: () => mapToolsStore.show("walking"),
   },
   {
     id: "measure",
     kind: "tool",
     label: () => "Measure route",
     isActive: () => measureRouteStore.active,
-    ownerOpen: toolCardVisible,
+    ownerOpen: () => mapToolsStore.open && mapToolsStore.page === "measure",
     clear: () => measureRouteStore.disable(),
-    reopen: openLayers,
+    reopen: () => mapToolsStore.show("measure"),
   },
   {
-    // Layers "Pins: Events only" hides every building and dorm pin.
-    id: "events-only",
-    kind: "filter",
-    label: () => "Events only",
-    isActive: () => mapViewStore.eventsOnly,
-    ownerOpen: () => mapToolsStore.open,
+    id: "jeep-routes",
+    kind: "layer",
+    label: () => "Jeep routes",
+    isActive: () =>
+      jeepneyStore.layerActive && jeepneyStore.drawnRoute === null,
+    ownerOpen: () =>
+      queryStore.category === "browse" && queryStore.queryValue === "jeepney",
+    clear: () => jeepneyStore.disableLayer(),
+    reopen: () => openCampusBrowse(queryStore, sidePanelStore, "jeepney"),
+  },
+  {
+    id: "my-classes",
+    kind: "layer",
+    label: () => "My classes",
+    isActive: () => mapViewStore.highlightMyBuildings,
+    ownerOpen: () => false,
     clear: () => {
-      mapViewStore.eventsOnly = false;
+      mapViewStore.highlightMyBuildings = false;
     },
     reopen: openLayers,
   },

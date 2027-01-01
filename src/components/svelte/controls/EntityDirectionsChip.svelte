@@ -1,13 +1,18 @@
 <script lang="ts">
-  import CornerRightUp from "@lucide/svelte/icons/corner-right-up";
+  import DesignIcon from "@ui/DesignIcon.svelte";
+
   import Plus from "@lucide/svelte/icons/plus";
   import MapChromeActionChip from "@ui/map-chrome/MapChromeActionChip.svelte";
-  import { directionsStore, locationStore } from "@lib/store.svelte";
+  import { directionsTo } from "@lib/directions-to";
+  import { directionsStore } from "@lib/store.svelte";
 
   type Props = {
+    onstart?: () => void;
     lat: number;
     lon: number;
     destinationLabel?: string;
+    /** Set for a room: arriving at the building goes on to finding it. */
+    roomCode?: string;
     label?: string;
     toolbar?: boolean;
     /** Filled main action (place sheet header). */
@@ -15,9 +20,11 @@
   };
 
   let {
+    onstart,
     lat,
     lon,
     destinationLabel,
+    roomCode,
     label = "Directions",
     toolbar = true,
     primary = false,
@@ -42,6 +49,7 @@
       lat,
       lng: lon,
       label: destinationLabel ?? "Destination",
+      roomCode,
     };
 
     if (directionsStore.active && directionsStore.addingStop) {
@@ -49,20 +57,11 @@
       return;
     }
 
-    locationStore.requestLocation();
-    // Multi-modal directionsStore owns the session. Do not also set
-    // locationStore.destination — that feeds the legacy OSRM polyline, which
+    onstart?.();
+    // directionsStore owns the session. Do not also set
+    // locationStore.destination: that feeds the legacy OSRM polyline, which
     // would redraw after close once directionsStore.active flips false.
-    void directionsStore.open(
-      endpoint,
-      locationStore.coords
-        ? {
-            lat: locationStore.coords[1],
-            lng: locationStore.coords[0],
-            label: "Your location",
-          }
-        : null,
-    );
+    void directionsTo(endpoint);
   }
 </script>
 
@@ -70,7 +69,7 @@
   {#if addingStop}
     <Plus size={14} aria-hidden="true" />
   {:else}
-    <CornerRightUp size={14} aria-hidden="true" />
+    <DesignIcon name="directions" />
   {/if}
   {chipLabel}
 </MapChromeActionChip>

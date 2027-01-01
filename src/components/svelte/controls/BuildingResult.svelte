@@ -1,4 +1,10 @@
+<script lang="ts" module>
+  let leftForRoom: { id: number; tab: string } | null = null;
+</script>
+
 <script lang="ts">
+  import { suggest } from "@lib/suggest";
+  import { contributeStore } from "@lib/store.svelte";
   import EntityActionScroll from "./EntityActionScroll.svelte";
   import PlaceSheetTabs from "./PlaceSheetTabs.svelte";
   import EntitySkeleton from "@ui/EntitySkeleton.svelte";
@@ -13,17 +19,14 @@
     termStore,
   } from "@lib/store.svelte";
   import { getAppActions, getAppData } from "@lib/context";
-  import Box from "@lucide/svelte/icons/box";
   import MapChromeActionChip from "@ui/map-chrome/MapChromeActionChip.svelte";
   import type { BuildingData, RoomData } from "@lib/types";
-  import ResultDisplay from "./ResultDisplay.svelte";
+  import BuildingRooms from "./BuildingRooms.svelte";
   import BuildingPhoto from "./BuildingPhoto.svelte";
   import EntityShareButton from "./EntityShareButton.svelte";
   import EntitySaveButton from "./EntitySaveButton.svelte";
   import PlaceSheetHeader from "./PlaceSheetHeader.svelte";
-  import EntityBackToList from "./EntityBackToList.svelte";
   import EntityGoogleMapsLink from "./EntityGoogleMapsLink.svelte";
-  import EntityPrintableMapLink from "./EntityPrintableMapLink.svelte";
   import EntityStreetAddress from "./EntityStreetAddress.svelte";
   import EntityDirectionsChip from "./EntityDirectionsChip.svelte";
   import EntityLastUpdated from "../EntityLastUpdated.svelte";
@@ -34,12 +37,13 @@
   import ImageUpload from "@ui/editor/ImageUpload.svelte";
   import { fieldSaveActionLabel } from "@lib/editor/field-action-label";
   import { entityEditorSavedMessage } from "@lib/editor/field-action-label";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import {
     getBuildingRooms,
     fetchRoomClassCounts,
     fetchEntityRoomsRemote,
-    fetchBuildingClassSchedules,
+    fetchBuildingClasses,
+    type BuildingClass,
   } from "@lib/local/data/utils";
   import { isDateWithinTerm } from "@lib/term-calendar";
   import {
@@ -54,6 +58,14 @@
     syncBuildingRooms,
   } from "@lib/local/data/sync";
   import { getBuildingShareUrl } from "@lib/share-links";
+  import { campusSpots, nearestSpots, type Spot } from "@lib/nearby";
+  import { getTransitMapPath } from "@lib/route-links";
+  import DesignIcon from "@ui/DesignIcon.svelte";
+  import Button from "@ui/ui/Button.svelte";
+  import PhotoCard from "@ui/ui/PhotoCard.svelte";
+  import PhotoRow from "@ui/ui/PhotoRow.svelte";
+  import Row from "@ui/ui/Row.svelte";
+  import { editorToggleLabel } from "@lib/editor/field-action-label";
   import {
     getStoredProposalForEntity,
     mergeEntityRecord,
@@ -124,51 +136,89 @@
     building ? mapProposalStore.allowsKey(`building:${building.id}`) : false,
   );
 
-  // Overview / Rooms / Photos jump within the one scrolling sheet. Rooms and
-  // Photos live below the fold at peek, so they raise the sheet first.
   const PLACE_TABS = [
     { id: "overview", label: "Overview" },
     { id: "rooms", label: "Rooms" },
     { id: "photos", label: "Photos" },
   ];
   let activeTab = $state("overview");
-  let roomsEl = $state<HTMLElement | null>(null);
-  let photoEl = $state<HTMLElement | null>(null);
   let tabsEl = $state<HTMLElement | null>(null);
+  const buildingId = $derived(building?.id);
+  // A building opens on its overview; Back from one of its rooms returns to
+  // the tab that led there.
+  $effect(() => {
+    const id = buildingId;
+    if (id === undefined) return;
+    if (leftForRoom?.id !== id) leftForRoom = null;
+    activeTab = leftForRoom?.tab ?? "overview";
+    return () => {
+      const left = { id, tab: untrack(() => activeTab) };
+      // A moment later: while it goes, the store still reads as it was.
+      queueMicrotask(() => {
+        if (queryStore.category === "room") leftForRoom = left;
+        // The sheet can remount on the way back; only leaving forgets.
+        else if (queryStore.category !== "building") leftForRoom = null;
+      });
+    };
+  });
 
-  // The tab strip sticks under the sticky place header so every tab stays
-  // reachable after a jump. Track the header's height (it shrinks once the
-  // sheet scrolls) for the strip's offset and the jump's scroll margin.
+  // The tabs stick under the sticky place header, which shrinks once the
+  // sheet scrolls, so its height is measured.
   $effect(() => {
     const header = tabsEl?.previousElementSibling;
-    const host = tabsEl?.parentElement;
-    if (!header || !host || typeof ResizeObserver === "undefined") return;
-    const sync = () => {
-      const top = header.getBoundingClientRect().height;
-      tabsEl?.style.setProperty("--place-header-h", `${top}px`);
-      host.style.setProperty(
-        "--place-sticky-h",
-        `${top + (tabsEl?.getBoundingClientRect().height ?? 0)}px`,
+    if (!header || typeof ResizeObserver === "undefined") return;
+    const sync = () =>
+      tabsEl?.style.setProperty(
+        "--place-header-h",
+        `${header.getBoundingClientRect().height}px`,
       );
-    };
     sync();
     const ro = new ResizeObserver(sync);
     ro.observe(header);
-    if (tabsEl) ro.observe(tabsEl);
     return () => ro.disconnect();
   });
 
-  async function selectTab(id: string) {
+  function selectTab(id: string) {
     activeTab = id;
+    // Rooms and photos need the height; at peek only the top would show.
     if (id !== "overview") sidePanelStore.requestSheetSnap("expanded");
-    await tick();
-    const scroller = tabsEl?.closest<HTMLElement>(
-      ".bottom-sheet__body, .side-panel-details",
-    );
-    const target = id === "rooms" ? roomsEl : id === "photos" ? photoEl : null;
-    if (target) target.scrollIntoView({ block: "start", behavior: "smooth" });
-    else scroller?.scrollTo({ top: 0, behavior: "smooth" });
+    tabsEl
+      ?.closest<HTMLElement>(".bottom-sheet__body, .side-panel-details")
+      ?.scrollTo({ top: 0 });
   }
+
+  /** A few pinned places around this one, closest first. */
+  const nearby = $derived(
+    building?.lat != null && building.lon != null
+      ? nearestSpots(
+          campusSpots(appData()).filter(
+            (spot) =>
+              spot.category !== "building" ||
+              spot.name !== building.buildingName,
+          ),
+          { lat: building.lat, lon: building.lon },
+          6,
+        )
+      : [],
+  );
+
+  function openSpot(spot: Spot) {
+    queryStore.updateQuery({
+      category: spot.category,
+      type: "result",
+      value: spot.name,
+    });
+    queryStore.inputValue = spot.name;
+  }
+
+  // Floors with a placed room; one floor is not worth announcing.
+  const floorCount = $derived(
+    new Set(
+      (buildingRooms ?? []).flatMap((room) =>
+        room.floor == null ? [] : [room.floor],
+      ),
+    ).size,
+  );
 
   let buildingRooms = $state<RoomData[] | null>(null);
   let classCounts = $state<Map<number, number> | null>(null);
@@ -189,7 +239,7 @@
   // "42 rooms, 3 classes now": the at-a-glance line under the name. The
   // schedule comes from the local copy (null until classes were synced), and
   // the minute tick keeps "now" honest while the sheet stays open.
-  let classSchedules = $state<(string[] | null)[] | null>(null);
+  let classes = $state.raw<BuildingClass[] | null>(null);
   let nowTick = $state(Date.now());
   $effect(() => {
     const timer = setInterval(() => (nowTick = Date.now()), 60_000);
@@ -198,14 +248,12 @@
   $effect(() => {
     const id = building?.id;
     const termId = termStore.activeTermId;
-    classSchedules = null;
+    classes = null;
     if (id == null) return;
     let live = true;
-    void fetchBuildingClassSchedules(id, termId ?? undefined).then(
-      (rows) => {
-        if (live) classSchedules = rows;
-      },
-    );
+    void fetchBuildingClasses(id, termId ?? undefined).then((rows) => {
+      if (live) classes = rows;
+    });
     return () => {
       live = false;
     };
@@ -219,8 +267,11 @@
       roomCount: buildingRooms?.length ?? null,
       // Only while the term is in session: on a break nothing is "on now".
       classesNow:
-        classSchedules && classSchedules.length > 0 && termInSession
-          ? countClassesNow(classSchedules, new Date(nowTick))
+        classes && classes.length > 0 && termInSession
+          ? countClassesNow(
+              classes.map((row) => row.schedule),
+              new Date(nowTick),
+            )
           : null,
       classesThisTerm: classCounts
         ? [...classCounts.values()].reduce((sum, n) => sum + n, 0)
@@ -229,6 +280,21 @@
   );
 
   let editing = $state(false);
+  $effect(() => {
+    if (building && contributeStore.takeFix()) editing = true;
+  });
+  const suggestPhoto = () => suggestFor("photo");
+  function suggestFor(kind: "photo" | "comfort") {
+    if (!building) return;
+    suggest({
+      kind,
+      entityType: "building",
+      id: building.id,
+      version: building.version,
+      name: building.buildingName,
+      imageUrl: building.imageUrl,
+    });
+  }
   let draftBuildingId = $state<number | null>(null);
   let draftVersion = $state<number | null>(null);
   let nameDraft = $state("");
@@ -701,7 +767,6 @@
 
 <div class="entity-detail building-query-wrapper">
   {#if building}
-    <EntityBackToList tab="buildings" label="Back to buildings" />
     <PlaceSheetHeader
       title={building.buildingName}
       label={buildingTypeLabel}
@@ -716,30 +781,32 @@
           destinationLabel={building.buildingName}
         />
       {/if}
+      <EntitySaveButton
+        place={{
+          category: "building",
+          value: building.buildingName,
+          label: building.buildingName,
+          subtitle: buildingTypeLabel,
+          lat: building.lat,
+          lon: building.lon,
+        }}
+      />
       <EntityActionScroll>
-        <EntitySaveButton
-          place={{
-            category: "building",
-            value: building.buildingName,
-            label: building.buildingName,
-            subtitle: buildingTypeLabel,
-            lat: building.lat,
-            lon: building.lon,
-          }}
-        />
-        <EntityShareButton
-          url={buildingShareUrl}
-          entityLabel={building.buildingName}
-        />
         {#if hasMapPin}
           <MapChromeActionChip
             toolbar
             ariaLabel="3D view"
             onclick={() => building3DStore.open(building.buildingName)}
           >
-            <Box size={14} aria-hidden="true" />
+            <DesignIcon name="3d" size={18} />
             3D view
           </MapChromeActionChip>
+        {/if}
+        <EntityShareButton
+          url={buildingShareUrl}
+          entityLabel={building.buildingName}
+        />
+        {#if hasMapPin}
           <EntityGoogleMapsLink
             lat={building.lat ?? 0}
             lon={building.lon ?? 0}
@@ -747,13 +814,16 @@
             ariaLabel={`Open ${building.buildingName} in Google Maps`}
           />
         {/if}
-        <EntityEditorToggle
-          expanded={editing}
-          {canPublish}
-          publishOpenLabel="Edit building"
-          variant="toolbar"
-          onclick={() => (editing = !editing)}
-        />
+        <!-- Everyone else finds this at the end of the page. -->
+        {#if editing || canPublish}
+          <EntityEditorToggle
+            expanded={editing}
+            {canPublish}
+            publishOpenLabel="Edit building"
+            variant="toolbar"
+            onclick={() => (editing = !editing)}
+          />
+        {/if}
       </EntityActionScroll>
     </PlaceSheetHeader>
 
@@ -962,144 +1032,276 @@
           </details>
         </EntityEditorPanel>
       </section>
-    {:else}
-      <div class="building-photo-anchor" bind:this={photoEl}>
-        <BuildingPhoto
-          imageUrl={building.imageUrl}
-          name={building.buildingName}
-          lat={building.lat}
-          lon={building.lon}
-          panoId={building.streetViewPanoId}
-          captured={building.streetViewCaptured}
+    {:else if activeTab === "rooms"}
+      {#if buildingRooms}
+        <BuildingRooms
+          rooms={buildingRooms}
+          classes={classes?.length && termInSession ? classes : null}
+          now={new Date(nowTick)}
         />
-      </div>
+      {:else}
+        <EntitySkeleton
+          variant="rooms"
+          heading="Rooms in the building"
+          label="Loading rooms for {building.buildingName}…"
+        />
+      {/if}
+    {:else if activeTab === "photos"}
+      {@render photos("grid")}
+      <Button kind="secondary" onclick={suggestPhoto}>
+        {#snippet icon()}<DesignIcon name="plus" />{/snippet}
+        Suggest a photo
+      </Button>
+    {:else}
+      <div data-sheet-peek-end>{@render photos("strip")}</div>
+      <section aria-labelledby="building-how-to-find">
+        <h3 id="building-how-to-find">How to find it</h3>
+        <p>
+          {building.directions
+            ? expandCampusAbbreviations(building.directions)
+            : "No directions yet."}
+        </p>
+      </section>
       {#if hasMapPin}
         <EntityStreetAddress
           lat={building.lat ?? 0}
           lon={building.lon ?? 0}
         />
+        <div class="three-d">
+          <svg viewBox="0 0 112 84" aria-hidden="true">
+            <!-- Three floors, one drawn above the other. -->
+            {#each [0, 1, 2] as floor (floor)}
+              <g transform={`translate(0 ${-13 * floor})`}>
+                <path class="left" d="M20 50 56 66v10L20 60Z" />
+                <path class="right" d="M92 50 56 66v10l36-16Z" />
+                <path class="top" d="M56 34 92 50 56 66 20 50Z" />
+              </g>
+            {/each}
+          </svg>
+          <div>
+            <h3>See it in 3D</h3>
+            <p>
+              {floorCount > 1 ? `${floorCount} floors. ` : ""}See where each
+              room is.
+            </p>
+          </div>
+          <Button
+            kind="soft"
+            size="small"
+            aria-label={`Open ${building.buildingName} in 3D`}
+            onclick={() => building3DStore.open(building.buildingName)}
+          >
+            Open
+          </Button>
+        </div>
       {/if}
-    {/if}
-  {:else}
-    <EntitySkeleton variant="detail" label="Loading building…" />
-  {/if}
-
-  <!-- A class building is about its rooms and what is on now, so they come
-       before the long prose (GMaps: the sections people came for first). -->
-  <div class="building-rooms-anchor" bind:this={roomsEl}>
-    {#if buildingRooms}
-      <ResultDisplay filteredRooms={buildingRooms} {classCounts} />
-    {:else if building}
-      <EntitySkeleton
-        variant="rooms"
-        heading="Rooms in the building"
-        label="Loading rooms for {building.buildingName}…"
-      />
-    {/if}
-  </div>
-
-  {#if building && !editing}
-    <section class="entity-directions" aria-labelledby="building-how-to-find">
-      <h3 id="building-how-to-find" class="entity-section-heading">
-        How to find it
-      </h3>
-      {#if building.directions}
-        <p class="entity-directions__text">
-          {expandCampusAbbreviations(building.directions)}
-        </p>
+      {#if sanitizeCrFacilities(building.crFacilities).length === 0}
+        <ul>
+          <Row title="Comfort rooms" detail="Nothing listed yet">
+            {#snippet icon()}<DesignIcon name="info" size={22} />{/snippet}
+            {#snippet trailing()}
+              <Button
+                kind="soft"
+                size="small"
+                aria-label="Add what’s in the comfort rooms"
+                onclick={() => suggestFor("comfort")}
+              >
+                Add
+              </Button>
+            {/snippet}
+          </Row>
+        </ul>
       {:else}
-        <p class="entity-directions__empty">No directions listed.</p>
+        <section aria-label="Comfort rooms">
+          <h3>Comfort rooms</h3>
+          <ul class="facilities">
+            {#each sanitizeCrFacilities(building.crFacilities) as slug (slug)}
+              <li>{crFacilityLabel(slug)}</li>
+            {/each}
+          </ul>
+        </section>
       {/if}
+      {#if buildingOrgs.length > 0}
+        <section aria-label="Offices here">
+          <h3>Offices here</h3>
+          <ul>
+            {#each buildingOrgs as org (org.id)}
+              <Row title={org.name} onclick={() => openOrg(org.name)}>
+                {#snippet icon()}<DesignIcon name="office" size={22} />{/snippet}
+              </Row>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+      {#if nearby.length > 0}
+        <PhotoRow title="Nearby">
+          {#each nearby as spot (`${spot.category}:${spot.name}`)}
+            <PhotoCard
+              title={spot.name}
+              detail={spot.meters < 60 ? "Beside it" : spot.kind}
+              image={spot.image}
+              icon={spot.icon}
+              onclick={() => openSpot(spot)}
+            />
+          {/each}
+        </PhotoRow>
+      {/if}
+      <div class="actions">
+        <Button
+          kind="secondary"
+          aria-expanded={editing}
+          onclick={() => (editing = true)}
+        >
+          {#snippet icon()}<DesignIcon name="edit" />{/snippet}
+          {editorToggleLabel({
+            expanded: false,
+            canPublish,
+            publishOpenLabel: "Edit building",
+          })}
+        </Button>
+        {#if hasMapPin}
+          <Button
+            kind="secondary"
+            href={getTransitMapPath({
+              lat: building.lat ?? 0,
+              lon: building.lon ?? 0,
+              name: building.buildingName,
+            })}
+            aria-label={`Printable map marking ${building.buildingName}`}
+          >
+            {#snippet icon()}<DesignIcon name="map-line" />{/snippet}
+            Printable map
+          </Button>
+        {/if}
+      </div>
       <EntityLastUpdated
         updatedAt={building.updatedAt}
         entityType="building"
         entityId={building.id}
         entityName={building.buildingName}
       />
-    </section>
-    {#if sanitizeCrFacilities(building.crFacilities).length > 0}
-      <section class="building-cr" aria-label="CR facilities">
-        <h3 class="entity-section-heading">CR facilities</h3>
-        <div class="entity-tag-list">
-          {#each sanitizeCrFacilities(building.crFacilities) as slug (slug)}
-            <span class="entity-tag-chip building-cr__chip"
-              >{crFacilityLabel(slug)}</span
-            >
-          {/each}
-        </div>
-      </section>
     {/if}
-  {/if}
-
-  {#if buildingOrgs.length > 0}
-    <section class="building-orgs" aria-label="Organizations and offices here">
-      <h3 class="entity-section-heading">Orgs &amp; offices here</h3>
-      <div class="entity-tag-list">
-        {#each buildingOrgs as org (org.id)}
-          <button
-            type="button"
-            class="entity-tag-chip building-orgs__chip"
-            onclick={() => openOrg(org.name)}
-          >
-            {org.name}
-          </button>
-        {/each}
-      </div>
-    </section>
-  {/if}
-
-  {#if building && hasMapPin && !editing}
-    <div class="entity-footer">
-      <EntityPrintableMapLink
-        lat={building.lat ?? 0}
-        lon={building.lon ?? 0}
-        name={building.buildingName}
-        inline
-      />
-    </div>
+  {:else}
+    <EntitySkeleton variant="detail" label="Loading building…" />
   {/if}
 </div>
+
+{#snippet photos(layout: "strip" | "grid")}
+  {#if building}
+    <BuildingPhoto
+      {layout}
+      showEmpty
+      imageUrl={building.imageUrl}
+      name={building.buildingName}
+      lat={building.lat}
+      lon={building.lon}
+      panoId={building.streetViewPanoId}
+      captured={building.streetViewCaptured}
+      onsuggest={suggestPhoto}
+    />
+  {/if}
+{/snippet}
 
 <style>
   @import "./entity-detail.css";
   @import "../editor/entity-editor.css";
   @import "../map-chrome/map-chrome.css";
 
-  /* Leave room for the sticky header and tab strip when a tab scrolls here. */
-  .building-photo-anchor,
-  .building-rooms-anchor {
-    scroll-margin-top: var(--place-sticky-h, 10.5rem);
-  }
-
   .building-tabs {
     position: sticky;
     top: var(--place-header-h, 6.5rem);
     z-index: 3;
-    background: var(--entity-sheet-bg, var(--theme-surface, #fff));
+    margin-inline: calc(-1 * var(--sheet-pad, 1rem));
+    padding-inline: var(--sheet-pad, 1rem);
+    background: var(--theme-surface);
   }
 
   :global(.bottom-sheet-root--preview) .building-tabs {
     display: none;
   }
 
-  /* Landscape phones leave too little height to pin the strip. */
+  /* Landscape phones leave too little height to pin the tabs. */
   @media (max-height: 480px) {
     .building-tabs {
       position: static;
     }
-    .building-photo-anchor,
-    .building-rooms-anchor {
-      scroll-margin-top: 7.5rem;
-    }
   }
 
-  .building-orgs,
-  .building-cr {
+  section {
     display: flex;
     flex-direction: column;
+    gap: 0.375rem;
+  }
+
+  h3 {
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  section > p,
+  .three-d p {
+    color: var(--theme-text-muted);
+    font-size: 0.875rem;
+    line-height: 1.4;
+  }
+
+  .three-d {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.625rem;
+    border: 1px solid var(--theme-line);
+    border-radius: var(--radius-xl);
+  }
+
+  .three-d svg {
+    flex-shrink: 0;
+    width: 7rem;
+    height: 5.25rem;
+    border-radius: 0.5rem;
+    background: var(--theme-soft);
+  }
+
+  .three-d > div {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .three-d path {
+    fill: var(--theme-pin-class);
+    stroke: var(--theme-pin-ring);
+    stroke-width: 1;
+    stroke-linejoin: round;
+  }
+
+  .three-d .left {
+    fill: color-mix(in srgb, var(--theme-pin-class) 82%, black);
+  }
+
+  .three-d .right {
+    fill: color-mix(in srgb, var(--theme-pin-class) 68%, black);
+  }
+
+  .facilities {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .facilities li {
+    padding: 0.8125rem 0.875rem;
+    border: 1px solid var(--theme-line);
+    border-radius: var(--radius-full);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
     gap: 0.5rem;
-    padding-top: 0.75rem;
-    border-top: 1px solid var(--theme-border, #ececec);
   }
 
   .cr-facilities-editor {
@@ -1113,17 +1315,6 @@
     align-items: center;
     gap: 0.5rem;
     font-size: 0.8125rem;
-  }
-
-  .building-orgs__chip {
-    border: none;
-    cursor: pointer;
-    background-color: var(--theme-purple-soft, hsl(265, 45%, 92%));
-    color: var(--theme-purple-text, hsl(265, 45%, 34%));
-  }
-
-  .building-query-wrapper {
-    gap: 0.75rem;
   }
 
   .editor-advanced {

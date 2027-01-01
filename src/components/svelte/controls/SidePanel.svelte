@@ -8,10 +8,9 @@
     directionsStore,
     mapEditStore,
   } from "@lib/store.svelte";
-  import JeepneyStopPanel from "./JeepneyStopPanel.svelte";
-  import JeepneyRouteModal from "@ui/modal/JeepneyRouteModal.svelte";
+  import RoutePage from "@ui/transit/RoutePage.svelte";
+  import StopPage from "@ui/transit/StopPage.svelte";
   import SponsorBanner from "@ui/SponsorBanner.svelte";
-  import ChevronLeft from "@lucide/svelte/icons/chevron-left";
   import ChevronRight from "@lucide/svelte/icons/chevron-right";
   import { MediaQuery } from "svelte/reactivity";
   import { resolvePanelContent } from "@lib/side-panel-content";
@@ -24,7 +23,7 @@
   import { parseEntityPathname } from "@lib/entity-urls";
   import { on } from "svelte/events";
 
-  const mobile = new MediaQuery("max-width:48rem");
+  const mobile = new MediaQuery("max-width: 47.99rem");
   const landscape = new MediaQuery(LANDSCAPE_COMPACT_MEDIA);
   // Entity detail views only, never list/browse panels (docs/ad-policy.md).
   const SPONSOR_CATEGORIES = new Set([
@@ -87,15 +86,15 @@
    */
   const listPeek = $derived(
     !directionsStore.active &&
-      jeepneyStore.selectedStopIndex === null &&
-      (queryStore.category === "classes" ||
-        (queryStore.category === "browse" &&
-          queryStore.queryValue !== "jeepney")),
+      (jeepneyStore.selectedStopIndex !== null ||
+        queryStore.category === "classes" ||
+        queryStore.category === "class" ||
+        queryStore.category === "browse"),
   );
-  // Directions peek ends under the Start row (peekFitTo); the ratio is only
-  // the ceiling, and the fallback before that row exists.
+  // A peek ends at [data-sheet-peek-end]; the ratio is only the ceiling, and
+  // the fallback for content that marks no end.
   const sheetPeekRatio = $derived(
-    navPeek ? 0.22 : directionsPeek ? 0.44 : listPeek ? 0.68 : 0.48,
+    navPeek ? 0.44 : directionsPeek ? 0.66 : listPeek ? 0.68 : 0.48,
   );
 
   // Follow mode and map edit both need the map, so the sheet drops to peek.
@@ -120,6 +119,9 @@
       ? null
       : jeepneyStore.selectedStopIndex !== null
         ? `jeepney-stop:${jeepneyStore.selectedStopIndex}`
+        : jeepneyStore.selectedRouteId !== null &&
+            queryStore.queryValue === "jeepney"
+          ? `jeepney-route:${jeepneyStore.selectedRouteId}:${jeepneyStore.allStops}`
         : queryStore.category === "event" && queryStore.selectedEventSlug
           ? `event:${queryStore.selectedEventSlug}`
           : `${queryStore.category}:${queryStore.queryValue}`,
@@ -138,7 +140,7 @@
       Map, Planner, Today and You stay reachable while a place is open. The
       nav is hidden while following a route, and its height var is 0 then. */
   const sheetBottomInset =
-    "calc(var(--mobile-bottom-nav-height, 4.5rem) + 0.25rem)";
+    "var(--mobile-bottom-nav-height, 4.5rem)";
 
   /** Place sheets are a preview card that opens full screen, like GMaps. */
   const entitySheet = $derived(
@@ -231,13 +233,6 @@
     sidePanelStore.collapsed = !sidePanelStore.collapsed;
   }
 
-  /** Exit a focused jeepney route: no route line, no stops, plain map. */
-  function closeJeepneyRoute() {
-    jeepneyStore.disableLayer();
-    queryStore.clearQuery();
-    sidePanelStore.closePanel();
-  }
-
   function dismissMobileSheet() {
     directionsStore.close();
     // Swiping the sheet away must not strand a drawn route with no panel.
@@ -255,13 +250,9 @@
   {#if directionsStore.active}
     <DirectionsPanel />
   {:else if jeepneyStore.selectedStopIndex !== null}
-    <JeepneyStopPanel />
+    <StopPage />
   {:else if jeepneyStore.selectedRouteId !== null && queryStore.category === "browse" && queryStore.queryValue === "jeepney"}
-    <JeepneyRouteModal
-      routeId={jeepneyStore.selectedRouteId}
-      onback={() => jeepneyStore.clearRoute()}
-      onclose={closeJeepneyRoute}
-    />
+    <RoutePage />
   {:else if PanelContent}
     <PanelContent />
   {/if}
@@ -276,11 +267,7 @@
     bind:snap={mobileSnap}
     peekRatio={sheetPeekRatio}
     fullScreen={entitySheet}
-    peekFitTo={navPeek
-      ? ".nav__bar"
-      : directionsPeek
-        ? ".directions__start-row"
-        : ".place-sheet-header__actions, .sk-detail__actions"}
+    peekFitTo="[data-sheet-peek-end], .place-sheet-header__actions, .sk-detail__actions"
     topInset="var(--mobile-detail-sheet-top-inset, 0px)"
     bottomInset={sheetBottomInset}
     scrollResetKey={panelIdentity}
@@ -292,21 +279,20 @@
 {:else if panelOpen}
   <div class="drawer" class:is-collapsed={sidePanelStore.collapsed}>
     <div class="drawer-sheet">
-      <button
-        class="drawer-handle"
-        type="button"
-        aria-expanded={!sidePanelStore.collapsed}
-        aria-controls="side-panel-details"
-        aria-label={toggleLabel}
-        title={toggleLabel}
-        onclick={togglePanel}
-      >
-        {#if sidePanelStore.collapsed}
+      {#if sidePanelStore.collapsed}
+        <!-- Placing a pin tucks the panel away; this brings it back. -->
+        <button
+          class="drawer-handle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="side-panel-details"
+          aria-label={toggleLabel}
+          title={toggleLabel}
+          onclick={togglePanel}
+        >
           <ChevronRight size={20} aria-hidden="true" />
-        {:else}
-          <ChevronLeft size={20} aria-hidden="true" />
-        {/if}
-      </button>
+        </button>
+      {/if}
       <div class="drawer-card">
         <div
           bind:this={detailsEl}
@@ -339,14 +325,14 @@
   /* Desktop: pin the drawer to the flex space between search and status bar,
      collapsed too, so the retracted sliver does not reach up behind the search
      bar.
-     #716: was @media (min-width: 48.0625rem), now gated by .desktop class */
+     #716: was @media (min-width: 48rem), now gated by .desktop class */
   :global(.desktop) .drawer {
     position: absolute;
-    top: calc(var(--search-block-height, 3.25rem) + 0.75rem);
-    bottom: calc(
-      var(--status-bar-block-height, 2.75rem) +
-        var(--side-panel-bottom-gap, 0.375rem)
+    top: calc(
+      var(--search-block-height, 3.25rem) +
+        min(0.75rem, var(--search-block-height, 3.25rem))
     );
+    bottom: var(--status-bar-block-height, 2.75rem);
     left: 0;
     height: auto;
   }
@@ -374,11 +360,33 @@
   :global(.app-layout.redesign-desktop) .drawer-card {
     border: none;
     border-left: none;
-    border-radius: var(--map-chrome-radius, 0.75rem);
-    padding: 0.75rem 0.875rem;
+    border-radius: var(--radius-2xl);
+    padding: 1rem 0;
     background-color: var(--theme-surface, #fff);
-    box-shadow: var(--shadow-results, 0 2px 6px rgb(36 37 46 / 0.2));
+    box-shadow: var(--shadow-panel);
     --entity-sheet-bg: var(--theme-surface, #fff);
+  }
+
+  /* As tall as what it holds; a longer page scrolls inside the card. */
+  :global(.app-layout.redesign-desktop) .drawer-card {
+    height: auto;
+    max-height: 100%;
+  }
+
+  :global(.app-layout.redesign-desktop) .side-panel-details {
+    --sheet-pad: 1rem;
+    flex: 0 1 auto;
+    padding-inline: var(--sheet-pad);
+  }
+
+  @media (min-width: 64rem) {
+    :global(.app-layout.redesign-desktop) .drawer-card {
+      padding-block: 1.25rem;
+    }
+
+    :global(.app-layout.redesign-desktop) .side-panel-details {
+      --sheet-pad: 1.25rem;
+    }
   }
 
   :global(.app-layout.redesign-desktop) .drawer-handle {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PinBalloon from "./PinBalloon.svelte";
   import Move from "@lucide/svelte/icons/move";
   import type { Snippet } from "svelte";
 
@@ -9,12 +10,19 @@
     | "organization"
     | "office"
     | "landmark"
-    | "establishment";
+    | "establishment"
+    | "stop";
   type EntityPinSaveState = "idle" | "saving" | "saved" | "failed";
 
   type Props = {
     active?: boolean;
     children: Snippet;
+    /** Size of the chosen pin; medium where several stand at once. */
+    balloon?: "chosen" | "medium";
+    /** A route's own color, for its stops. */
+    color?: string;
+    /** Said instead of the name, where the name alone is not enough. */
+    ariaLabel?: string;
     editable?: boolean;
     editing?: boolean;
     dimmed?: boolean;
@@ -22,8 +30,8 @@
     hovered?: boolean;
     label: string;
     labelVisible?: boolean;
-    /** Hosts one of the user's planner classes: blue ring, label always on,
-     * "Your class" tag. */
+    /** Hosts one of the user's planner classes, with "My classes" on: drawn
+     * like the chosen pin, its name always shown. */
     myClass?: boolean;
     onclick?: (event: MouseEvent | KeyboardEvent) => void;
     /** Hide inline pin label while the shared EntityHoverPreview is shown for this pin. */
@@ -43,7 +51,10 @@
 
   let {
     active = false,
+    balloon = "chosen",
     children,
+    color,
+    ariaLabel,
     editable = false,
     editing = false,
     dimmed = false,
@@ -63,6 +74,7 @@
     useCentralHoverPreview = false,
   }: Props = $props();
 
+  const chosen = $derived(active || myClass);
   const showPinLabel = $derived(
     (labelVisible || active || sponsored || myClass) && !previewSuppressed,
   );
@@ -91,7 +103,8 @@
 
 <div
   class="map-entity-pin"
-  class:active
+  class:active={chosen}
+  class:medium={balloon === "medium"}
   class:building={tone === "building"}
   class:dorm={tone === "dorm"}
   class:private={tone === "privateDorm"}
@@ -99,6 +112,8 @@
   class:office={tone === "office"}
   class:landmark={tone === "landmark"}
   class:establishment={tone === "establishment"}
+  class:stop={tone === "stop"}
+  style:--pin={color}
   class:central-hover-preview={useCentralHoverPreview}
   class:editable={showExpandedPin}
   class:editing
@@ -112,7 +127,7 @@
   class:sponsored
   class:my-class={myClass}
   aria-label={[
-    label,
+    ariaLabel ?? label,
     starred && "saved",
     myClass && "your class",
     sponsored && "sponsored",
@@ -126,6 +141,10 @@
   {onpointerenter}
   {onpointerleave}
 >
+  {#if chosen}
+    <!-- The chosen place: a balloon whose tip marks the spot. -->
+    <span class="pin-balloon"><PinBalloon size={balloon} /></span>
+  {/if}
   <span class="pin-icon" aria-hidden="true">
     {@render children()}
   </span>
@@ -153,8 +172,6 @@
     {label}
     {#if sponsored}
       <span class="pin-status pin-sponsored">Sponsored</span>
-    {:else if myClass}
-      <span class="pin-status pin-my-class">Your class</span>
     {/if}
     {#if statusLabel}
       <span class="pin-status">{statusLabel}</span>
@@ -173,121 +190,185 @@
   }
 
   .map-entity-pin {
+    --pin: var(--theme-pin-class);
+    --on-pin: var(--theme-on-pin-class);
+    --pin-label-color: var(--theme-accent-text);
+    --pin-halo: var(--theme-pin-ring);
     position: relative;
-    border: 2px solid white;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-width: 1.625rem;
+    height: 1.625rem;
     border-radius: 50%;
-    box-shadow: 0 2px 0.25rem rgba(0, 0, 0, 0.3);
-    color: white;
+    background: linear-gradient(rgb(255 255 255 / 0.16), rgb(0 0 0 / 0.14))
+      var(--pin);
+    box-shadow:
+      0 0 0 1.5px var(--theme-pin-ring),
+      0 1px 4px 1.5px rgb(26 13 13 / 0.28);
+    color: var(--on-pin);
     cursor: pointer;
     line-height: 0;
-    padding: 0.25rem;
-    transition:
-      transform 0.2s,
-      scale 1.5s;
+    transition: transform 0.2s;
   }
 
-  .map-entity-pin.building {
-    background-color: hsl(5, 53%, 32%);
+  .map-entity-pin:focus-visible {
+    outline: 3px solid var(--theme-focus);
+    outline-offset: 2px;
   }
 
-  .map-entity-pin.dorm {
-    background-color: hsl(170, 50%, 35%);
-  }
-
+  .map-entity-pin.dorm,
   .map-entity-pin.private {
-    background-color: hsl(25, 70%, 50%);
+    --pin: var(--theme-pin-dorm);
+    --on-pin: var(--theme-on-pin);
+    --pin-label-color: var(--theme-green-text);
   }
 
-  .map-entity-pin.organization {
-    background-color: hsl(265, 45%, 48%);
-  }
-
-  .map-entity-pin.office {
-    background-color: hsl(208, 52%, 42%);
-  }
-
-  .map-entity-pin.landmark {
-    background-color: hsl(34, 62%, 42%);
-  }
-
+  .map-entity-pin.organization,
+  .map-entity-pin.office,
+  .map-entity-pin.landmark,
   .map-entity-pin.establishment {
-    background-color: hsl(334, 54%, 43%);
+    --pin: var(--theme-pin-place);
+    --on-pin: var(--theme-on-pin);
+    --pin-label-color: var(--theme-text);
+  }
+
+  /* No room for its name, or "My classes" is on: a quiet dot until zoomed in
+     or pointed at. The box stays 26px: that is what the label pass measures
+     and fingers hit. */
+  :global(.others-as-dots) .map-entity-pin:not(.active, :hover) .pin-label {
+    visibility: hidden;
+  }
+
+  /* Set by Map.svelte when this pin stands for others around it. */
+  .map-entity-pin:global([data-count])::after {
+    content: attr(data-count);
+    position: absolute;
+    top: -9px;
+    left: 16px;
+    z-index: 1;
+    box-sizing: border-box;
+    min-width: 18px;
+    padding-inline: 5px;
+    border-radius: 9px;
+    background: var(--theme-surface);
+    box-shadow: 0 1px 2px rgb(26 13 13 / 0.3);
+    color: var(--pin-label-color);
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1rem;
+    text-align: center;
+  }
+
+  .map-entity-pin:global(.in-group) {
+    visibility: hidden;
+  }
+
+  /* MapLibre's own wrapper would still catch the tap meant for the count. */
+  :global(.maplibregl-marker:has(.in-group)) {
+    pointer-events: none;
+  }
+
+  /* Walking time and measuring bring pins of their own. */
+  :global(.tool-open) .map-entity-pin {
+    display: none;
+  }
+
+  .map-entity-pin:is(
+      :has(:global(.pin-label--collided)),
+      :global(.others-as-dots) *
+    ):not(
+      :hover,
+      :focus-visible,
+      .active,
+      .editable,
+      .sponsored,
+      .event-linked,
+      :global([data-count])
+    ) {
+    background: none;
+    box-shadow: none;
+
+    &::after {
+      content: "";
+      width: 0.6875rem;
+      height: 0.6875rem;
+      border-radius: 50%;
+      background: var(--pin);
+      box-shadow:
+        0 0 0 1.5px var(--theme-pin-ring),
+        0 1px 3px 1.5px rgb(26 13 13 / 0.22);
+    }
+
+    .pin-icon,
+    .pin-star {
+      display: none;
+    }
+  }
+
+  /* A stop sits on its line, so it is a ring, not a badge. */
+  .map-entity-pin.stop {
+    --on-pin: #fff;
+    --pin-label-color: var(--theme-text);
+  }
+
+  .map-entity-pin.stop:not(.active) {
+    background: none;
+    box-shadow: none;
+
+    &::after {
+      content: "";
+      box-sizing: border-box;
+      width: 0.875rem;
+      height: 0.875rem;
+      border: 3px solid var(--pin);
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: none;
+    }
+
+    .pin-icon {
+      display: none;
+    }
   }
 
   .map-entity-pin.active {
     z-index: 85;
+    background: none;
+    box-shadow: none;
   }
 
-  .map-entity-pin.active::before {
-    content: "";
+  /* Balloon tip (y 61 of 76 with the 6px margin) on the place itself. */
+  .pin-balloon {
     position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    outline: 0.125rem solid hsl(5, 53%, 40%);
-    outline-offset: 0.125rem;
+    bottom: 50%;
+    left: 50%;
+    translate: -50% 0;
   }
 
-  .map-entity-pin.dorm.active::before {
-    outline-color: hsl(170, 50%, 45%);
+  .map-entity-pin.active .pin-icon {
+    position: absolute;
+    bottom: calc(50% + 19px);
   }
 
-  .map-entity-pin.private.active::before {
-    outline-color: hsl(25, 70%, 60%);
+  .map-entity-pin.active .pin-icon :global(svg) {
+    width: 2rem;
+    height: 2rem;
   }
 
-  .map-entity-pin.organization.active::before {
-    outline-color: hsl(265, 45%, 58%);
+  .map-entity-pin.active.medium .pin-icon {
+    bottom: calc(50% + 14px);
   }
 
-  .map-entity-pin.office.active::before {
-    outline-color: hsl(208, 52%, 52%);
+  .map-entity-pin.active.medium .pin-icon :global(svg) {
+    width: 1.25rem;
+    height: 1.25rem;
   }
 
-  .map-entity-pin.landmark.active::before {
-    outline-color: hsl(34, 62%, 52%);
-  }
-
-  .map-entity-pin.establishment.active::before {
-    outline-color: hsl(334, 54%, 53%);
-  }
-
-  .map-entity-pin:hover.organization {
-    background-color: hsl(265, 45%, 58%);
-  }
-
-  .map-entity-pin:hover.office {
-    background-color: hsl(208, 52%, 52%);
-  }
-
-  .map-entity-pin:hover.landmark {
-    background-color: hsl(34, 62%, 52%);
-  }
-
-  .map-entity-pin:hover.establishment {
-    background-color: hsl(334, 54%, 53%);
-  }
-
-  .map-entity-pin.active.organization .pin-label {
-    background-color: hsl(265, 45%, 48%);
-    color: white;
-  }
-
-  .map-entity-pin.active.office .pin-label {
-    background-color: hsl(208, 52%, 42%);
-    color: white;
-  }
-
-  .map-entity-pin.active.landmark .pin-label {
-    background-color: hsl(34, 62%, 42%);
-    color: white;
-  }
-
-  .map-entity-pin.active.establishment .pin-label {
-    background-color: hsl(334, 54%, 43%);
-    color: white;
+  .map-entity-pin.active .pin-star {
+    top: -3.5rem;
+    right: -1rem;
   }
 
   .map-entity-pin.editable {
@@ -295,7 +376,7 @@
     align-items: center;
     gap: 0.25rem;
     border-radius: 999px;
-    padding-right: 0.5rem;
+    padding-inline: 0.25rem;
     cursor: grab;
     touch-action: none;
   }
@@ -374,32 +455,9 @@
     color: hsl(42, 65%, 32%);
   }
 
-  .map-entity-pin.my-class {
-    z-index: 83;
-    box-shadow:
-      0 0 0 0.22rem hsl(214, 80%, 48%),
-      0 2px 0.25rem rgba(0, 0, 0, 0.3);
-  }
-
-  .pin-my-class {
-    color: hsl(214, 80%, 38%);
-  }
-
   .map-entity-pin.dimmed.event-linked {
     opacity: 1;
     filter: none;
-  }
-
-  .map-entity-pin:hover.building {
-    background-color: hsl(5, 53%, 40%);
-  }
-
-  .map-entity-pin:hover.dorm {
-    background-color: hsl(170, 50%, 45%);
-  }
-
-  .map-entity-pin:hover.private {
-    background-color: hsl(25, 70%, 60%);
   }
 
   .drag-handle {
@@ -433,36 +491,33 @@
     pointer-events: none;
   }
 
-  /* Place name beside the pin, Google Maps style: tinted text on a white
-     halo rather than a card, so a map full of names stays readable. Right
-     of the pin by default; Map.svelte's collision pass moves it to the left,
-     below or above (pin-label--*) when the right side is taken. */
+  /* Place name beside the pin, Google Maps style: tinted text on a halo
+     rather than a card, so a map full of names stays readable. Right of the
+     pin by default; Map.svelte's collision pass moves it to the left, below
+     or above (pin-label--*) when the right side is taken. */
   .pin-label {
     position: absolute;
     top: 50%;
-    left: calc(100% + 0.25rem);
+    left: calc(100% + 0.375rem);
     z-index: 1;
     width: max-content;
-    max-width: 10rem;
-    color: var(--pin-label-color, hsl(5, 53%, 28%));
+    max-width: 6.125rem;
+    color: var(--pin-label-color);
     font-size: 0.75rem;
     font-weight: 600;
-    line-height: 1.2;
+    line-height: 1.3;
     opacity: 0;
-    padding: 0;
     pointer-events: none;
-    text-shadow:
-      0 0 2px #fff,
-      0 0 2px #fff,
-      0 0 3px #fff,
-      0 0 4px #fff;
+    /* A 3px outline drawn behind the letters. */
+    -webkit-text-stroke: 3px var(--pin-halo);
+    paint-order: stroke fill;
     transition: opacity 0.2s;
     translate: 0 -50%;
   }
 
   .pin-label:global(.pin-label--left) {
     left: auto;
-    right: calc(100% + 0.25rem);
+    right: calc(100% + 0.375rem);
     text-align: right;
   }
 
@@ -482,74 +537,21 @@
     bottom: calc(100% + 0.25rem);
   }
 
-  .map-entity-pin.dorm {
-    --pin-label-color: hsl(170, 55%, 24%);
-  }
-
-  .map-entity-pin.private {
-    --pin-label-color: hsl(25, 75%, 32%);
-  }
-
-  .map-entity-pin.organization {
-    --pin-label-color: hsl(265, 45%, 38%);
-  }
-
-  .map-entity-pin.office {
-    --pin-label-color: hsl(208, 55%, 32%);
-  }
-
-  .map-entity-pin.landmark {
-    --pin-label-color: hsl(34, 70%, 28%);
-  }
-
-  .map-entity-pin.establishment {
-    --pin-label-color: hsl(334, 54%, 35%);
-  }
-
-  /* Dark map: a light tint of the category hue on a dark halo, as the light
-     map's dark tint sits on a white one. */
-  :global(:root[data-theme="dark"]) .pin-label {
-    color: color-mix(
-      in srgb,
-      var(--pin-label-color, hsl(5, 53%, 28%)) 35%,
-      #fff
-    );
-    text-shadow:
-      0 0 2px #000,
-      0 0 2px #000,
-      0 0 3px #000,
-      0 0 4px rgb(0 0 0 / 0.8);
-  }
-
-  /* The selected place keeps a filled name card so it stands out. */
+  /* The selected place keeps its name under the balloon's tip. */
   .map-entity-pin.active .pin-label {
-    max-width: none;
-    padding: 0.25rem 0.75rem;
-    border-radius: 0.5rem;
-    background-color: white;
-    color: black;
+    top: calc(50% + 0.375rem);
+    right: auto;
+    bottom: auto;
+    left: 50%;
+    max-width: 8.125rem;
+    color: var(--theme-text);
     font-size: 0.875rem;
-    text-shadow: none;
-    box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
-  }
-
-  .map-entity-pin.active.building .pin-label {
-    background-color: hsl(5, 53%, 32%);
-    color: white;
-  }
-
-  .map-entity-pin.active.dorm .pin-label {
-    background-color: hsl(170, 50%, 35%);
-    color: white;
-  }
-
-  .map-entity-pin.active.private .pin-label {
-    background-color: hsl(25, 70%, 50%);
-    color: white;
+    text-align: center;
+    translate: -50% 0;
   }
 
   /* Set by Map.svelte's label declutter pass; hover still reveals it. */
-  .map-entity-pin:not(:hover) .pin-label:global(.pin-label--collided) {
+  .map-entity-pin:not(:hover, .active) .pin-label:global(.pin-label--collided) {
     visibility: hidden;
   }
 
@@ -560,18 +562,8 @@
   }
 
   .pin-status {
-    margin-left: 0.5rem;
-    border-left: 1px solid currentColor;
+    display: block;
     font-size: 0.6875rem;
     opacity: 0.85;
-    padding-left: 0.5rem;
-  }
-
-  @media (max-width: 48rem) {
-    .map-entity-pin.active .pin-label {
-      max-width: min(11rem, calc(100vw - 1.5rem));
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
   }
 </style>

@@ -37,7 +37,9 @@ test.describe("Back closes layers", () => {
     const you = await openSettingsModal(page);
 
     await page.goBack();
-    await expect(you.getByRole("heading", { name: "You" })).toBeVisible();
+    await expect(
+      you.getByRole("heading", { name: "You", exact: true }),
+    ).toBeVisible();
     await page.goBack();
     await expect(you).toBeHidden();
     await expectInApp(page);
@@ -113,7 +115,7 @@ test.describe("Back closes layers", () => {
       .click();
     await expect(page).toHaveURL(/\/building\//);
     await expect(
-      page.getByRole("button", { name: "Back to buildings" }),
+      page.getByRole("button", { name: "Back to Class buildings" }),
     ).toBeVisible();
 
     await page.goBack();
@@ -153,20 +155,24 @@ test.describe("URL state", () => {
       page.getByRole("heading", { name: E2E_FIXTURES.buildingName }),
     ).toBeVisible({ timeout: 10_000 });
     await expect(
-      page.getByRole("button", { name: "Back to buildings" }),
+      page.getByRole("button", { name: "Back to Class buildings" }),
     ).toHaveCount(0);
   });
 
   test("an unknown path says the place was not found", async ({ page }) => {
     await page.goto("/this-does-not-exist");
-    await expect(page.getByText(/Place not found/i)).toBeVisible({
+    await expect(
+      page.getByRole("heading", { name: "We can’t find this place" }),
+    ).toBeVisible({
       timeout: 120_000,
     });
   });
 
   test("an unknown building says the place was not found", async ({ page }) => {
     await page.goto("/building/nonexistent/");
-    await expect(page.getByText(/Place not found/i)).toBeVisible({
+    await expect(
+      page.getByRole("heading", { name: "We can’t find this place" }),
+    ).toBeVisible({
       timeout: 120_000,
     });
   });
