@@ -1,6 +1,6 @@
 <script lang="ts">
-	import { Share2 } from '@lucide/svelte';
-	import ResultAction from '#lib/components/new/ResultAction.svelte';
+	import DesignIcon from '#lib/components/DesignIcon.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
 	import { copyTextToClipboard } from '#lib/utils/clipboard.js';
 	import { getToast } from '#lib/utils/context.js';
 
@@ -22,11 +22,7 @@
 	}
 </script>
 
-<div class="flex w-20">
-	<ResultAction onclick={share}>
-		{#snippet icon()}
-			<Share2 size={18} />
-		{/snippet}
-		Share
-	</ResultAction>
-</div>
+<Button kind="secondary" onclick={share}>
+	{#snippet icon()}<DesignIcon name="share" />{/snippet}
+	Share
+</Button>

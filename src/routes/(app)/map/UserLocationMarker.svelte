@@ -1,8 +1,17 @@
 <script lang="ts">
 	import { getUserLocation } from '#lib/utils/context.js';
 	import type { Marker as MapLibreMarker } from 'maplibre-gl';
-	import { Marker } from 'svelte-maplibre';
+	import { FillLayer, GeoJSON, LineLayer, Marker } from 'svelte-maplibre';
+	import { describeLocationFix, metersToLngLatCircle } from '#lib/utils/geolocation.js';
+	import { themeColor } from '#lib/utils/map/theme-color.js';
 	const userLocation = getUserLocation();
+
+	/** The circle someone is somewhere in, while the fix is rough. */
+	const rough = $derived(
+		describeLocationFix(userLocation.accuracyMeters).level === 'approximate'
+			? userLocation.accuracyMeters
+			: null
+	);
 
 	let marker = $state<MapLibreMarker | undefined>();
 
@@ -12,6 +21,13 @@
 </script>
 
 {#if userLocation.coords}
+	{#if rough !== null}
+		{@const color = themeColor('you')}
+		<GeoJSON data={metersToLngLatCircle(userLocation.coords, rough)}>
+			<FillLayer paint={{ 'fill-color': color, 'fill-opacity': 0.12 }} />
+			<LineLayer paint={{ 'line-color': color, 'line-width': 1.5, 'line-opacity': 0.45 }} />
+		</GeoJSON>
+	{/if}
 	<Marker lngLat={userLocation.coords} bind:marker>
 		<div class="relative z-[70] grid h-4 w-4 place-items-center">
 			{#if userLocation.heading !== null}

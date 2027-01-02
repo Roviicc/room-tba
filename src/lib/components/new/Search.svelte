@@ -7,6 +7,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import DesignIcon from '#lib/components/DesignIcon.svelte';
+	import LocationNotice from '#lib/components/map-chrome/LocationNotice.svelte';
 	import MapFilterChips from '#lib/components/map-chrome/MapFilterChips.svelte';
 	import {
 		getAdminAuthStore,
@@ -174,6 +175,7 @@
 		</div>
 	{:else if view === 'home' || view === 'list'}
 		<div class="filters"><MapFilterChips /></div>
+		{#if phone.current}<LocationNotice />{/if}
 	{/if}
 </div>
 

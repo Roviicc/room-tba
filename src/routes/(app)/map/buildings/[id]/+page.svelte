@@ -36,7 +36,7 @@
 
 <InfoPanel>
 	<svelte:boundary>
-		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		{#snippet failed(error, retry)}<PageStatus failed {error} {retry} />{/snippet}
 		{#snippet pending()}<PageStatus />{/snippet}
 		<BuildingResult building={await building} />
 	</svelte:boundary>

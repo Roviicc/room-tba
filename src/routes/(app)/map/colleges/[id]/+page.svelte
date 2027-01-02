@@ -28,7 +28,7 @@
 
 <InfoPanel>
 	<svelte:boundary>
-		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		{#snippet failed(error, retry)}<PageStatus failed {error} {retry} />{/snippet}
 		{#snippet pending()}<PageStatus />{/snippet}
 		<CollegeResult college={await college} />
 	</svelte:boundary>

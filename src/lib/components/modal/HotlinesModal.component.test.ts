@@ -1,16 +1,20 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, test, vi } from 'vitest';
+vi.mock('#lib/utils/context.js', () => ({ getToast: () => ({ show: () => {} }) }));
+
 import HotlinesModal from './HotlinesModal.svelte';
 
 describe('HotlinesModal', () => {
-	test('renders every category and callable number', () => {
+	test('renders every category and callable number', async () => {
 		render(HotlinesModal);
+		await fireEvent.click(screen.getByRole('button', { name: 'See all hotlines' }));
 
 		expect(screen.getByRole('heading', { name: 'Emergency hotlines' })).toBeVisible();
-		for (const category of ['National', 'Medical', 'University', 'Local', 'Student-led']) {
+		for (const category of ['Medical', 'University', 'Local', 'Student-led']) {
 			expect(screen.getByRole('heading', { name: category })).toBeVisible();
 		}
 
+		expect(screen.getByRole('link', { name: /911/ })).toHaveAttribute('href', 'tel:911');
 		const links = screen.getAllByRole('link');
 		expect(links.length).toBeGreaterThan(10);
 		for (const link of links) expect(link.getAttribute('href')).toMatch(/^tel:(\+63\d{9,10}|911)$/);

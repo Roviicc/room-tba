@@ -3,6 +3,8 @@
 	import type { Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { parseSpot } from '#lib/utils/map/dropped-pin.js';
 	import Form from '#lib/components/new/forms/Form.svelte';
 	import Input from '#lib/components/new/forms/Input.svelte';
 	import InputField from '#lib/components/new/forms/InputField.svelte';
@@ -24,7 +26,18 @@
 	const adminAuthStore = getAdminAuthStore();
 </script>
 
-<div class="flex flex-col gap-3 p-6 pt-3" {@attach pin ? () => map.startPickingPin() : undefined}>
+<div
+	class="flex flex-col gap-3 p-6 pt-3"
+	{@attach pin
+		? () => {
+				const stop = map.startPickingPin();
+				// Opened from a spot on the map: the pin starts there.
+				const at = parseSpot(page.url.searchParams.get('at'));
+				if (at) map.pickPin({ lat: at.lat, lng: at.lon });
+				return stop;
+			}
+		: undefined}
+>
 	<h2 class="text-2xl font-semibold">Add a {ADD_LABELS[type].toLowerCase()}</h2>
 	<p class="text-sm text-neutral-700">
 		{pin ? 'Tap the map where it is. ' : ''}{adminAuthStore.canPublish

@@ -124,6 +124,21 @@ export default class UserLocation {
 		);
 	}
 
+	/** Where someone says they are, when the phone can't tell. */
+	setByHand = (coords: [number, number]) => {
+		this.stopTracking();
+		this.failure = null;
+		this.accuracyMeters = null;
+		this.coords = coords;
+	};
+
+	/** Looks again from the start, in case it settles closer. */
+	retry = () => {
+		this.stopTracking();
+		this.coords = null;
+		this.requestLocation();
+	};
+
 	cycleFollow(map: MapStore) {
 		if (!this.coords) {
 			this.flyOnFix = true;

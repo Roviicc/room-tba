@@ -5,6 +5,7 @@
 	import { page as route } from '$app/state';
 	import DesignIcon from '#lib/components/DesignIcon.svelte';
 	import EntitySkeleton from '#lib/components/EntitySkeleton.svelte';
+	import HotlineList from '#lib/components/HotlineList.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
 	import PanelHeader from '#lib/components/ui/PanelHeader.svelte';
@@ -46,26 +47,30 @@
 		more: 'Show on the map',
 		walking: 'Walking time',
 		measure: 'Measure a route',
+		hotlines: 'Emergency hotlines',
 		group: 'Places close together'
 	};
 	const detail = $derived(
-		mapToolsStore.page !== 'camera'
-			? undefined
-			: mouse.current
-				? 'Or hold the right mouse button and drag'
-				: 'Or use two fingers on the map'
+		mapToolsStore.page === 'hotlines'
+			? 'These numbers work even when you’re offline'
+			: mapToolsStore.page !== 'camera'
+				? undefined
+				: mouse.current
+					? 'Or hold the right mouse button and drag'
+					: 'Or use two fingers on the map'
 	);
 	const BACK: Partial<Record<MapPanelPage, MapPanelPage>> = {
 		pins: 'layers',
 		tools: 'layers',
 		classes: 'layers',
-		camera: 'tools'
+		camera: 'tools',
+		hotlines: 'more'
 	};
 	/** These change their title as they go. */
 	const ownHeader = $derived(['walking', 'measure'].includes(mapToolsStore.page));
 	/** Tools sit where the next class does, unless a page is open there. */
 	const onLeft = $derived(
-		['tools', 'camera', 'walking', 'measure'].includes(mapToolsStore.page) &&
+		['tools', 'camera', 'walking', 'measure', 'hotlines'].includes(mapToolsStore.page) &&
 			mapView(route.route.id) === 'home'
 	);
 
@@ -172,6 +177,8 @@
 					<ToolsPage />
 				{:else if page === 'camera'}
 					<CameraPage {tilted} />
+				{:else if page === 'hotlines'}
+					<HotlineList />
 				{:else if page === 'group'}
 					<GroupPage />
 				{:else if page === 'walking'}

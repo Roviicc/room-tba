@@ -7,7 +7,7 @@
 <InfoPanel peekRatio={0.55}>
 	<svelte:boundary>
 		{#snippet pending()}<PageStatus />{/snippet}
-		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		{#snippet failed(error, retry)}<PageStatus failed {error} {retry} />{/snippet}
 		<ExplorePanel />
 	</svelte:boundary>
 </InfoPanel>

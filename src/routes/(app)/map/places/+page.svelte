@@ -17,7 +17,7 @@
 <InfoPanel>
 	<svelte:boundary>
 		{#snippet pending()}<PageStatus />{/snippet}
-		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		{#snippet failed(error, retry)}<PageStatus failed {error} {retry} />{/snippet}
 		{#key list}<SpotBrowser {...list} />{/key}
 	</svelte:boundary>
 </InfoPanel>

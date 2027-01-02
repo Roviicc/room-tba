@@ -33,8 +33,6 @@ export class MapStore {
 	private phone: MediaQuery;
 	/** The place the camera is on its way to. */
 	private flight: { center: FlyToOptions['center']; zoom: number } | null = null;
-	/** Chosen before the map was there (a link to a place): it starts there. */
-	private opensAt: FlyToOptions['center'] | null = null;
 	// Emphasize buildings hosting the user's planner classes; dim other pins.
 	// highlightMyBuildings: boolean = $state(false);
 	/** Org/place pins are also zoom-gated in Map.svelte. The legend reads this
@@ -60,9 +58,10 @@ export class MapStore {
 	public getRawInstance = () => this.mapInstance;
 	public setRawInstance = (v: maplibre.MapLibreMap | undefined) => {
 		this.mapInstance = v;
-		if (!v || !this.opensAt) return;
-		v.jumpTo({ center: this.opensAt, padding: this.calculatePadding() });
-		this.opensAt = null;
+		// Once it has settled in its box: a resize stops a move under way.
+		v?.once('load', () => {
+			if (this.flight) this.centerMarker(this.flight.center, this.flight.zoom);
+		});
 	};
 
 	public startPickingPin() {
@@ -92,7 +91,8 @@ export class MapStore {
 
 	public centerMarker(center: FlyToOptions['center'], zoom?: FlyToOptions['zoom']) {
 		if (!this.mapInstance) {
-			this.opensAt = center ?? null;
+			// A link to a place: the map goes there once it is up.
+			this.flight = { center, zoom: zoom ?? MapStore.PLACE_ZOOM };
 			return;
 		}
 		const flight = {
@@ -230,6 +230,7 @@ export type MapPanelPage =
 	| 'more'
 	| 'walking'
 	| 'measure'
+	| 'hotlines'
 	| 'group';
 
 /** Places one pin speaks for, listed when zooming in can't separate them. */

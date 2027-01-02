@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import GraduationCap from '@lucide/svelte/icons/graduation-cap';
+	import DesignIcon from '#lib/components/DesignIcon.svelte';
 	import { termFullLabel } from '#lib/utils/term/term-label.js';
 	import { formatTermDateRange } from '#lib/utils/term/term-calendar.js';
 	import { trapFocus } from '#lib/utils/focus-trap.js';
@@ -122,6 +123,34 @@
 
 <svelte:window onpointerdown={handleDocumentPointerDown} />
 
+{#snippet options()}
+	<p class="term-picker-title">
+		<strong>Choose a semester</strong>
+		Class schedules will change to match
+	</p>
+	{#each termStore.terms as term (term.id)}
+		{@const isActive = termStore.activeTermId === term.id}
+		{@const dateRange = formatTermDateRange(term)}
+		<button
+			type="button"
+			class="term-picker-option"
+			role="option"
+			aria-selected={isActive}
+			onclick={() => selectTerm(term)}
+		>
+			<span class="term-picker-option__copy">
+				<span class="term-picker-option__label">{term.label}</span>
+				{#if dateRange}<span class="term-picker-option__meta">{dateRange}</span>{/if}
+			</span>
+			{#if isActive}<DesignIcon name="check" />{/if}
+		</button>
+	{/each}
+	<a class="term-picker-calendar-link" href="/map/calendar" onclick={closePanel}>
+		<DesignIcon name="event" size={16} />
+		View academic calendar
+	</a>
+{/snippet}
+
 {#if termStore.terms.length > 0}
 	{#if variant === 'inline'}
 		<div
@@ -161,41 +190,13 @@
 				<div
 					bind:this={panelEl}
 					id="term-picker-inline"
-					class="term-picker-panel map-chrome-popover fixed z-[var(--z-chrome-popover,17)] box-border max-h-[min(16rem,calc(100vh-6rem))]"
+					class="term-picker-panel"
 					style={panelStyle}
 					use:portal
 					role="listbox"
 					aria-label="Academic term for class schedules"
 				>
-					{#each termStore.terms as term (term.id)}
-						{@const isActive = termStore.activeTermId === term.id}
-						{@const dateRange = formatTermDateRange(term)}
-						<button
-							type="button"
-							class="term-picker-option box-border flex w-full min-w-0 cursor-pointer items-center justify-between gap-2.5 rounded-[0.625rem] px-2.5 py-2 text-left"
-							class:term-picker-option--active={isActive}
-							role="option"
-							aria-selected={isActive}
-							onclick={() => selectTerm(term)}
-						>
-							<span class="flex min-w-0 flex-auto flex-col gap-0.5">
-								<span class="overflow-visible text-[0.8125rem]/[1.2] font-bold whitespace-normal"
-									>{term.label}</span
-								>
-								{#if dateRange}
-									<span class="term-picker-option__meta text-[0.6875rem] font-semibold"
-										>{dateRange}</span
-									>
-								{/if}
-							</span>
-							{#if term.classCount > 0}
-								<span
-									class="term-picker-option__count flex-none text-right text-[0.6875rem] font-bold whitespace-nowrap"
-									>{term.classCount}</span
-								>
-							{/if}
-						</button>
-					{/each}
+					{@render options()}
 				</div>
 			{/if}
 		</div>
@@ -220,41 +221,13 @@
 				<div
 					bind:this={panelEl}
 					id="term-picker-chip"
-					class="term-picker-panel map-chrome-popover fixed z-[var(--z-chrome-popover,17)] box-border max-h-[min(16rem,calc(100vh-6rem))]"
+					class="term-picker-panel"
 					style={panelStyle}
 					use:portal
 					role="listbox"
 					aria-label="Academic term for class schedules"
 				>
-					{#each termStore.terms as term (term.id)}
-						{@const isActive = termStore.activeTermId === term.id}
-						{@const dateRange = formatTermDateRange(term)}
-						<button
-							type="button"
-							class="term-picker-option box-border flex w-full min-w-0 cursor-pointer items-center justify-between gap-2.5 rounded-[0.625rem] px-2.5 py-2 text-left"
-							class:term-picker-option--active={isActive}
-							role="option"
-							aria-selected={isActive}
-							onclick={() => selectTerm(term)}
-						>
-							<span class="flex min-w-0 flex-auto flex-col gap-0.5">
-								<span class="overflow-visible text-[0.8125rem]/[1.2] font-bold whitespace-normal"
-									>{term.label}</span
-								>
-								{#if dateRange}
-									<span class="term-picker-option__meta text-[0.6875rem] font-semibold"
-										>{dateRange}</span
-									>
-								{/if}
-							</span>
-							{#if term.classCount > 0}
-								<span
-									class="term-picker-option__count flex-none text-right text-[0.6875rem] font-bold whitespace-nowrap"
-									>{term.classCount} {term.classCount === 1 ? 'class' : 'classes'}</span
-								>
-							{/if}
-						</button>
-					{/each}
+					{@render options()}
 				</div>
 			{/if}
 		</div>
@@ -306,48 +279,104 @@
 		color: var(--theme-text-2, hsl(0, 0%, 45%));
 	}
 
-	/* display, gap, padding and overflow compete with the unlayered
-	   .map-chrome-popover rule in map-chrome.css, so they stay here. */
 	.term-picker-panel {
+		position: fixed;
+		z-index: 40;
+		box-sizing: border-box;
 		display: flex;
 		flex-direction: column;
-		gap: 0.25rem;
-		padding: 0.375rem;
-		overflow-x: visible;
+		max-height: min(22rem, calc(100vh - 6rem));
+		padding: 0.875rem 1rem 0.5rem;
+		border-radius: var(--radius-2xl);
+		background: var(--theme-surface);
+		box-shadow: var(--shadow-panel);
+		color: var(--theme-text);
 		overflow-y: auto;
 	}
 
+	.term-picker-title {
+		padding-bottom: 0.25rem;
+		color: var(--theme-text-muted);
+		font-size: 0.875rem;
+		line-height: 1.4;
+	}
+
+	.term-picker-title strong {
+		display: block;
+		color: var(--theme-text);
+		font-size: 1rem;
+		font-weight: 700;
+		line-height: 1.3;
+	}
+
 	.term-picker-option {
-		border: 1px solid transparent;
-		background: var(--theme-surface, hsl(0, 0%, 98%));
-		font: inherit;
-		transition:
-			background-color 0.15s ease,
-			border-color 0.15s ease;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 2.75rem;
+		padding-block: 0.5rem;
+		border-bottom: 1px solid var(--theme-line);
+		text-align: left;
+		cursor: pointer;
 	}
 
-	.term-picker-option:hover,
+	.term-picker-option:hover .term-picker-option__label {
+		color: var(--theme-accent-text);
+	}
+
 	.term-picker-option:focus-visible {
-		border-color: var(--theme-accent-border, hsl(5, 40%, 72%));
-		background-color: var(--theme-accent-soft, hsl(5, 53%, 98%));
+		outline: 3px solid var(--theme-focus);
+		outline-offset: -3px;
 	}
 
-	.term-picker-option--active {
-		border-color: var(--theme-accent-text, hsl(5, 53%, 32%));
-		background-color: var(--theme-accent-soft, hsl(5, 53%, 96%));
-		color: var(--theme-accent-text, hsl(5, 53%, 22%));
+	.term-picker-option__copy {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-width: 0;
+	}
+
+	.term-picker-option__label {
+		font-size: 0.875rem;
+		font-weight: 600;
+		line-height: 1.3;
 	}
 
 	.term-picker-option__meta {
-		color: var(--theme-text-2, hsl(0, 0%, 45%));
+		color: var(--theme-text-muted);
+		font-size: 0.75rem;
+		line-height: 1.4;
 	}
 
-	.term-picker-option__count {
-		color: var(--theme-text-2, hsl(0, 0%, 42%));
-	}
-
-	.term-picker-option--active .term-picker-option__count,
-	.term-picker-option--active .term-picker-option__meta {
+	.term-picker-calendar-link {
+		display: flex;
+		align-items: center;
+		gap: 0.375rem;
+		width: 100%;
+		box-sizing: border-box;
+		margin-top: 0.125rem;
+		padding: 0.5rem 0.625rem;
+		border: none;
+		border-top: 1px solid var(--theme-border, hsl(0, 0%, 90%));
+		border-radius: 0 0 0.625rem 0.625rem;
+		background: none;
+		text-align: left;
+		font: inherit;
+		font-size: 0.8125rem;
+		font-weight: 600;
 		color: var(--theme-accent-text, hsl(5, 53%, 32%));
+	}
+
+	.term-picker-calendar-link:hover,
+	.term-picker-calendar-link:focus-visible {
+		background: var(--theme-accent-soft, hsl(5, 53%, 98%));
+	}
+
+	.term-picker-calendar-link:focus-visible {
+		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
+		outline-offset: -2px;
 	}
 </style>

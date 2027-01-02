@@ -78,6 +78,7 @@ export function mapView(routeId: string | null): MapView {
 	if (SCREENS.includes(section)) return 'screen';
 	if (FORMS.includes(section)) return 'form';
 	if (section === 'directions') return 'trip';
+	if (section === 'pin') return 'place';
 	return detail ? 'place' : 'list';
 }
 

@@ -7,7 +7,7 @@
 <InfoPanel>
 	<svelte:boundary>
 		{#snippet pending()}<PageStatus />{/snippet}
-		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		{#snippet failed(error, retry)}<PageStatus failed {error} {retry} />{/snippet}
 		<SpotBrowser kind="office" title="Offices" noun="office" plural="offices" />
 	</svelte:boundary>
 </InfoPanel>

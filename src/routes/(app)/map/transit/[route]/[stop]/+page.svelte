@@ -38,7 +38,7 @@
 <InfoPanel>
 	<svelte:boundary>
 		{#snippet pending()}<PageStatus />{/snippet}
-		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		{#snippet failed(error, retry)}<PageStatus failed {error} {retry} />{/snippet}
 		{@const stop = (await route).stops[index]}
 		{@const coords = userLocation.coords}
 		{#if stop}
@@ -50,7 +50,7 @@
 				walk={coords ? (await getStopWalks(roundedPoint(coords)))[transitStopKey(stop)] : undefined}
 			/>
 		{:else}
-			<PageStatus failed />
+			<PageStatus error={{ status: 404 }} />
 		{/if}
 	</svelte:boundary>
 </InfoPanel>

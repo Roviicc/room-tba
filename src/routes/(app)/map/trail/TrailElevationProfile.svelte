@@ -59,9 +59,9 @@
 
 <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={summary} class="w-full">
 	{#each yTicks as tick (tick)}
-		<line class="stroke-neutral-200" x1={M.left} x2={W - M.right} y1={y(tick)} y2={y(tick)} />
+		<line class="stroke-(--theme-line)" x1={M.left} x2={W - M.right} y1={y(tick)} y2={y(tick)} />
 		<text
-			class="fill-neutral-600 text-[9px]"
+			class="fill-(--theme-text-muted) text-[9px]"
 			x={M.left - 6}
 			y={y(tick)}
 			text-anchor="end"
@@ -70,25 +70,30 @@
 	{/each}
 	{#each xTicks as km (km)}
 		<text
-			class="fill-neutral-600 text-[9px]"
+			class="fill-(--theme-text-muted) text-[9px]"
 			x={x(km * 1000)}
 			y={M.top + plotH + 14}
 			text-anchor="middle">{km}</text
 		>
 	{/each}
-	<text class="fill-neutral-600 text-[9px]" x={M.left + plotW / 2} y={H - 2} text-anchor="middle"
-		>Distance from {startLabel} (km)</text
+	<text
+		class="fill-(--theme-text-muted) text-[9px]"
+		x={M.left + plotW / 2}
+		y={H - 2}
+		text-anchor="middle">Distance from {startLabel} (km)</text
 	>
 	<text
-		class="fill-neutral-600 text-[9px]"
+		class="fill-(--theme-text-muted) text-[9px]"
 		transform={`translate(10 ${M.top + plotH / 2}) rotate(-90)`}
 		text-anchor="middle">Elevation (m)</text
 	>
-	<path class="fill-green-700/15" d={areaPath} />
-	<path class="fill-none stroke-green-700 stroke-2" d={linePath} />
+	<path class="fill-(--theme-pin-dorm)/15" d={areaPath} />
+	<path class="fill-none stroke-(--theme-pin-dorm) stroke-2" d={linePath} />
 	{#each markedStops as stop (stop.id)}
 		<circle
-			class={stop.id === selectedStopId ? 'fill-green-700' : 'fill-elevated stroke-green-700'}
+			class={stop.id === selectedStopId
+				? 'fill-(--theme-pin-dorm)'
+				: 'fill-(--theme-surface) stroke-(--theme-pin-dorm)'}
 			cx={x(stop.distanceMeters)}
 			cy={y(stop.elevationMeters)}
 			r={stop.id === selectedStopId ? 5 : 4}

@@ -2,13 +2,15 @@
 	import { page } from '$app/state';
 	import { CircleLayer, GeoJSON, LineLayer } from 'svelte-maplibre';
 	import { MAKILING_TRAIL_COLOR } from '#lib/constants/map/makiling-trail.js';
+	import { getLayersStore } from '#lib/utils/context.js';
 	import { getTrail, getTrailStops, resolveTrailTarget } from '#lib/utils/makiling-trail.js';
 
+	const layers = getLayersStore();
 	const target = $derived(resolveTrailTarget(page.url.searchParams.get('trail')));
 	const trail = $derived(getTrail(target.trailId));
 </script>
 
-{#if page.route.id === '/(app)/map/trail'}
+{#if layers.trail || page.route.id === '/(app)/map/trail'}
 	<GeoJSON
 		id="makiling-trail-line"
 		data={{

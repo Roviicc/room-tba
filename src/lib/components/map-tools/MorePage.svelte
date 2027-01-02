@@ -2,7 +2,7 @@
 	import DesignIcon from '#lib/components/DesignIcon.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import { getCampusSpots } from '#lib/functions/campus.remote.js';
-	import { getMapToolsStore, getModalStore } from '#lib/utils/context.js';
+	import { getMapToolsStore } from '#lib/utils/context.js';
 	import {
 		MAP_FILTERS,
 		type MapFilter,
@@ -14,7 +14,6 @@
 	/** Phones list every category, since the row scrolls out of sight there. */
 	let { all }: { all: boolean } = $props();
 
-	const modalStore = getModalStore();
 	const mapToolsStore = getMapToolsStore();
 
 	const PHONE_ORDER: MapFilterId[] = [
@@ -64,7 +63,7 @@
 	{#snippet icon()}<DesignIcon name="edit" />{/snippet}
 	Help improve the map
 </Button>
-<Button kind="secondary" onclick={() => modalStore.openModal('hotlines')}>
+<Button kind="secondary" onclick={() => mapToolsStore.show('hotlines')}>
 	{#snippet icon()}<DesignIcon name="info" />{/snippet}
 	Emergency hotlines
 </Button>

@@ -20,6 +20,8 @@
 	import MapEntityPin from '#lib/components/map/MapEntityPin.svelte';
 	import PinGlyph, { type PinGlyphName } from '#lib/components/map/PinGlyph.svelte';
 	import TripPin from '#lib/components/map/TripPin.svelte';
+	import { parseSpot } from '#lib/utils/map/dropped-pin.js';
+	import MapContextMenu from './MapContextMenu.svelte';
 	import MeasureLayer from './MeasureLayer.svelte';
 	import WalkingLayer from './WalkingLayer.svelte';
 	import type { MapMouseEvent } from 'maplibre-gl';
@@ -60,6 +62,9 @@
 	const travelTime = getTravelTimeStore();
 	const measure = getMeasureRouteStore();
 	let container = $state<HTMLDivElement | null>(null);
+	const droppedPin = $derived(
+		page.route.id === '/(app)/map/pin' ? parseSpot(page.url.searchParams.get('at')) : null
+	);
 	/** One place, or a trip, is the point: the rest step back to dots. */
 	const othersAsDots = $derived.by(() => {
 		const view = mapView(page.route.id);
@@ -237,11 +242,6 @@
 		onload={(instance) => map.setZoomLevel(instance.getZoom())}
 		onzoom={(event) => map.setZoomLevel(event.target.getZoom())}
 		onclick={onMapTap}
-		oncontextmenu={({ lngLat }) => {
-			if (!mapEdit.enabled) return;
-			map.draftPin = { lat: lngLat.lat, lon: lngLat.lng };
-			goto(resolve('map/add-event'));
-		}}
 		style="https://tiles.openfreemap.org/styles/positron"
 		class="map"
 	>
@@ -269,6 +269,11 @@
 			/>
 		{/if}
 		<UserLocationMarker />
+		{#if droppedPin}
+			<Marker lngLat={[droppedPin.lon, droppedPin.lat]} anchor="bottom">
+				<TripPin last spot label="Dropped pin" />
+			</Marker>
+		{/if}
 		<WalkingLayer />
 		<MeasureLayer />
 		{#if mapToolsStore.groupOpen && mapToolsStore.group}
@@ -309,6 +314,7 @@
 		<OrgMarkers />
 		<PlaceMarkers />
 	</MapLibre>
+	<MapContextMenu />
 </div>
 
 <style>
