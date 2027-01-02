@@ -4,27 +4,18 @@
 	import MapEntityPin from '#lib/components/map/MapEntityPin.svelte';
 	import PinGlyph from '#lib/components/map/PinGlyph.svelte';
 	import { getMapDormsData } from '#lib/functions/dorms.remote.js';
-	import { getMapStore, getSearchInfo } from '#lib/utils/context.js';
+	import { getMapStore, getSavedPlacesStore, getSearchInfo } from '#lib/utils/context.js';
+	import { pinFilter } from '#lib/utils/map/map-filters.js';
 	import { hasLocation } from '#lib/utils/map/marker.js';
-
-	interface Props {
-		showDormPins: boolean;
-		zoomLevel: number;
-	}
-
-	const { showDormPins, zoomLevel }: Props = $props();
+	import { LABEL_MIN_ZOOM } from '#lib/utils/map/pin-layout.js';
 
 	const map = await getMapStore();
 	const searchInfo = getSearchInfo();
+	const savedPlaces = getSavedPlacesStore();
+	const filter = $derived(pinFilter());
 	const dorms = await getMapDormsData();
 
-	const filteredDorms = $derived.by(() => {
-		return dorms;
-		// if (!loaded || !showDormPins) return [];
-		// return dorms.filter((dorm) => dormMatchesTypeFilter(dorm, buildingTypeFilter.value));
-	});
-
-	function handleMarkerClick(dorm: (typeof filteredDorms)[number]) {
+	function handleMarkerClick(dorm: (typeof dorms)[number]) {
 		return async () => {
 			await goto(resolve(`map/dorms/${dorm.id}`));
 			if (dorm.lon && dorm.lat) map.centerMarker([dorm.lon, dorm.lat]);
@@ -32,8 +23,8 @@
 	}
 </script>
 
-{#each filteredDorms as dorm (`dorm:${dorm.id}`)}
-	{#if hasLocation(dorm) && (map.withinZoom(zoomLevel) || searchInfo.isActiveMarker(dorm.name, 'dorm'))}
+{#each dorms as dorm (`dorm:${dorm.id}`)}
+	{#if hasLocation(dorm) && (!filter || filter === 'dorm')}
 		{#if dorm.lat && dorm.lon}
 			<MapEntityPin
 				label={dorm.name}
@@ -42,9 +33,10 @@
 				active={searchInfo.isActiveMarker(dorm.name, 'dorm')}
 				lngLat={[dorm.lon, dorm.lat]}
 				onclick={handleMarkerClick(dorm)}
-				dimmed={searchInfo.hasActiveResult()}
+				labelVisible={map.withinZoom(LABEL_MIN_ZOOM)}
+				starred={savedPlaces.isSaved(`/map/dorms/${dorm.id}`)}
 			>
-				<PinGlyph name="dorm" size={18} />
+				<PinGlyph name="dorm" size={17} />
 			</MapEntityPin>
 		{/if}
 	{/if}

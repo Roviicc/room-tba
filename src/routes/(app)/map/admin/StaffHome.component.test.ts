@@ -4,6 +4,7 @@ import Page from './+page.svelte';
 import AdminAuthStore from '#lib/stores/new/data/AdminAuthStore.svelte.js';
 import PlannerStore from '#lib/stores/new/data/PlannerStore.svelte.js';
 import ProposalsStore from '#lib/stores/new/data/ProposalsStore.svelte.js';
+import SheetStore from '#lib/stores/new/ui/SheetStore.svelte.js';
 import type ModalStore from '#lib/stores/new/ui/ModalStore.svelte.js';
 import { expectNoHorizontalOverflow, mountAtWidth } from '@test/layout-assertions';
 
@@ -36,7 +37,8 @@ vi.mock('#lib/functions/dashboard.remote.js', () => ({
 }));
 vi.mock('#lib/utils/context.js', async (importOriginal) => ({
 	...(await importOriginal<typeof import('#lib/utils/context.js')>()),
-	getAdminAuthStore: () => adminAuthStore
+	getAdminAuthStore: () => adminAuthStore,
+	getSheetStore: () => new SheetStore()
 }));
 
 const adminAuthStore = new AdminAuthStore({

@@ -1,141 +1,175 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
 	import LoadingIndicator from '#lib/components/LoadingIndicator.svelte';
-	// import {
-	// 	buildingMatchesTypeFilter,
-	// 	dormMatchesTypeFilter
-	// } from '#lib/constants/content/categories/building.js';
-	// import { getJSONFetch, searchLocalAliases, searchLocalRooms } from '#lib/utils/local/data/utils.js';
-	// import { buildEntitySuggestions } from '#lib/utils/search-suggestions.js';
-	// import { buildingTypeFilter } from '#lib/stores.svelte.js';
-	// import FinalExamSuggestion from './FinalExamSuggestion.svelte';
-	// import SearchQuerySuggestion from './SearchQuerySuggestion.svelte';
-	import Suggestion from './Suggestion.svelte';
-	import { getSearchInfo, getTermStore } from '#lib/utils/context.js';
 	import { getClassSuggestions, getUnionSuggestions } from '#lib/functions/search.remote.js';
+	import { getSavedPlacesStore, getSearchInfo, getTermStore } from '#lib/utils/context.js';
 	import { searchTrail } from '#lib/utils/makiling-trail.js';
 	import {
 		classSuggestions,
 		closeMatchQuery,
-		normalizeCourseQuery
+		groupSuggestions,
+		normalizeCourseQuery,
+		type SearchRow
 	} from '#lib/utils/search-suggestions.js';
+	import type { EntityType } from '#lib/utils/types.js';
+	import Suggestion from './Suggestion.svelte';
+
+	/** `query` is what the field says now; the store follows after a pause. */
+	type Props = { query: string; onpick?: () => void };
+	let { query, onpick }: Props = $props();
 
 	const searchInfo = getSearchInfo();
 	const termStore = getTermStore();
+	const savedPlaces = getSavedPlacesStore();
+	const SAVED_PREVIEW = 5;
 
-	const classesPromise = $derived.by(async () => {
-		const course = normalizeCourseQuery(searchInfo.queryValue);
+	const entityPath = (type: EntityType, id: number) => `/map/${type}s/${id}`;
+	/** "/map/dorms/4" is a dorm. */
+	const kindOf = (href: string) =>
+		(/^\/map\/(\w+)s\//.exec(href)?.[1] ?? 'place') as SearchRow['category'];
+
+	async function entities(text: string): Promise<SearchRow[]> {
+		const rows = await getUnionSuggestions(text);
+		return rows.map(({ id, name, type }) => ({
+			category: type,
+			value: name,
+			href: entityPath(type, id)
+		}));
+	}
+
+	async function classes(text: string): Promise<SearchRow[]> {
+		const course = normalizeCourseQuery(text);
 		const termId = termStore.activeTermId;
 		if (!course || termId === null) return [];
-		return classSuggestions(course, await getClassSuggestions({ termId, course }));
-	});
+		return classSuggestions(course, await getClassSuggestions({ termId, course })).map(
+			({ value, secondary, roomId }) => ({
+				category: 'class',
+				value,
+				secondary,
+				href: roomId ? `/map/rooms/${roomId}` : undefined
+			})
+		);
+	}
 
-	const suggestionsPromise = $derived.by(async () => {
-		if (!searchInfo.hasQuery()) return [];
-		const found = await getUnionSuggestions(searchInfo.queryValue);
-		const stem = closeMatchQuery(searchInfo.queryValue);
-		return found.length === 0 && stem ? getUnionSuggestions(stem) : found;
-	});
+	const text = $derived(searchInfo.isSearchMode() ? searchInfo.queryValue.trim() : '');
+	const waiting = $derived(query !== text);
+
+	async function search(text: string) {
+		const trail: SearchRow[] = searchTrail(text)
+			.slice(0, 3)
+			.map((hit) => ({
+				category: 'trail',
+				value: hit.label,
+				secondary: hit.secondary,
+				href: `/map/trail?trail=${hit.target}`
+			}));
+		const [places, sections] = await Promise.all([entities(text), classes(text)]);
+		const found = [...places, ...sections, ...trail];
+		const stem = found.length === 0 ? closeMatchQuery(text) : null;
+		return { found, close: stem ? await entities(stem) : [] };
+	}
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-{#if searchInfo.isSearchMode() && searchInfo.hasQuery()}
-	<div
-		class="suggestions-container search-suggestions absolute top-full left-0 w-full bg-elevated"
-		onmousedown={(event) => event.preventDefault()}
-	>
-		<!-- {:else if suggestedResult.length !== 0} -->
-		{#each await suggestionsPromise as { id, name, type }, index (index)}
-			<Suggestion category={type} value={name} entityId={id} />
-		{/each}
-		{#each await classesPromise as { id, value, secondary, roomId } (id)}
-			<Suggestion
-				category="class"
-				{value}
-				{secondary}
-				href={roomId ? resolve(`/map/rooms/${roomId}`) : undefined}
-			/>
-		{/each}
-		{#each searchTrail(searchInfo.queryValue).slice(0, 3) as hit (hit.target)}
-			<Suggestion
-				category="trail"
-				value={hit.label}
-				secondary={hit.secondary}
-				href={`${resolve('/map/trail')}?trail=${hit.target}`}
-			/>
-		{/each}
-		<!-- {#if searchInfo.recentSearches.length !== 0}
-		<h2 class="suggestions-header">Recent searches</h2> -->
-		<!-- Normalize search schema data -->
-		<!-- {#each searchInfo.recentSearches as { category, value, eventSlug, id }, index (index)}
-			<Suggestion {value} {category} {eventSlug} entityId={id} recent={true} {index} />
-		{/each} -->
-		<!-- {/if} -->
+{#snippet looking()}
+	<p class="status"><LoadingIndicator label="Searching…" /></p>
+{/snippet}
 
-		<!-- Implement search query suggestion search -->
-	</div>
+{#if query === '' || !searchInfo.isSearchMode()}
+	{#if savedPlaces.saved.length > 0}
+		<h2>Saved</h2>
+		{#each savedPlaces.saved.slice(0, SAVED_PREVIEW) as place (place.href)}
+			<Suggestion category={kindOf(place.href)} value={place.label} href={place.href} {onpick} />
+		{/each}
+	{/if}
+	{#if savedPlaces.recent.length > 0}
+		<div class="head">
+			<h2>Recent</h2>
+			<button type="button" onclick={() => savedPlaces.clearRecent()}>Clear</button>
+		</div>
+		{#each savedPlaces.recent as place (place.href)}
+			<Suggestion category={kindOf(place.href)} value={place.label} href={place.href} {onpick} />
+		{/each}
+	{:else if savedPlaces.saved.length === 0}
+		<p class="status">
+			Search a room code like ICS MH1, a building, dorm, office, student org, or event.
+		</p>
+	{/if}
+{:else if waiting}
+	{@render looking()}
+{:else}
+	<svelte:boundary>
+		{#snippet pending()}{@render looking()}{/snippet}
+		{#snippet failed()}
+			<p class="status" role="status">Search isn’t working right now. Try again in a moment.</p>
+		{/snippet}
+		{@const { found, close } = await search(text)}
+		{#if found.length > 0}
+			{#each groupSuggestions(found, text) as group (group.label)}
+				{#if group.label}<h2 class="group">{group.label}</h2>{/if}
+				{#each group.items as row, i (i)}
+					<Suggestion {...row} query={text} {onpick} />
+				{/each}
+			{/each}
+		{:else}
+			<div role="status">
+				<p class="title">No results for “{text}”</p>
+				<p class="status">
+					{close.length > 0
+						? 'You might be looking for these close matches.'
+						: 'Check the spelling, or try a room code like PS 105.'}
+				</p>
+			</div>
+			{#each close as row (row.href)}
+				<Suggestion {...row} {onpick} />
+			{/each}
+		{/if}
+	</svelte:boundary>
 {/if}
 
 <style>
-	.suggestions-container {
+	h2 {
+		padding: 0.5rem 0.25rem;
+		font-size: 1rem;
+		font-weight: 600;
+	}
+
+	.group:not(:first-child) {
+		margin-top: 1.25rem;
+	}
+
+	.head {
 		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
-		padding: 0.375rem 0.5rem 0.625rem;
-		border-top: 1px solid var(--theme-border, hsl(0, 0%, 90%));
-		max-height: min(50vh, 18rem);
-		overflow-y: auto;
-		overscroll-behavior: contain;
-		contain: layout style;
+		align-items: center;
+		justify-content: space-between;
 	}
 
-	@media (max-width: 48rem) {
-		.suggestions-container {
-			gap: 0;
-			padding: 0.125rem 0 0.5rem;
-			border-top: none;
-		}
-
-		.suggestions-header {
-			padding: 0.5rem 0.25rem;
-			font-size: 0.75rem;
-		}
+	.head button {
+		min-height: 2.75rem;
+		padding-inline: 0.5rem;
+		border-radius: 0.5rem;
+		color: var(--theme-accent-text);
+		font-size: 0.875rem;
+		font-weight: 600;
+		cursor: pointer;
 	}
 
-	.suggestions-header {
-		margin: 0;
-		padding: 8px;
-		font-family: Figtree, system-ui, sans-serif;
-		font-size: 14px;
-		font-weight: 700;
-		letter-spacing: 0.02em;
-		text-transform: uppercase;
-		color: var(--theme-text-muted, #7b7c8d);
+	.head button:hover {
+		background: var(--theme-soft);
 	}
 
-	@media (min-width: 48.0625rem) {
-		.suggestions-container {
-			gap: 0;
-			padding: 16px 20px;
-			border-top: none;
-			max-height: min(60vh, 28rem);
-		}
+	.head button:focus-visible {
+		outline: 3px solid var(--theme-focus);
 	}
 
-	.alias-hint {
-		padding: 0.125rem 0.5rem;
-		font-size: 0.75rem;
-		color: var(--theme-text-muted, hsl(0, 0%, 45%));
+	.title {
+		padding: 0.5rem 0.25rem 0;
+		font-weight: 600;
+		overflow-wrap: anywhere;
 	}
 
-	.alias-hint strong {
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-	}
-
-	.suggestions-status {
-		margin: 0;
-		padding: 0.5rem 0.75rem;
-		font-size: 0.8125rem;
-		color: var(--theme-text-muted, hsl(0, 0%, 45%));
+	.status {
+		padding: 0.25rem;
+		color: var(--theme-text-muted);
+		font-size: 0.875rem;
+		line-height: 1.4;
 	}
 </style>

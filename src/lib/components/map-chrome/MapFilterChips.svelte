@@ -1,93 +1,44 @@
 <script lang="ts">
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import { openBrowseClasses, openCampusBrowse } from '#lib/utils/campus/browse-campus.js';
-	import type { CampusBrowseTab } from '#lib/utils/campus/browse-campus.js';
-	import { campusTransit } from '#lib/campus.config.js';
-	import { jeepneyStore, searchInfo, sidePanelStore } from '#lib/stores.svelte.js';
+	import DesignIcon from '#lib/components/DesignIcon.svelte';
+	import { getMapToolsStore, getSheetStore } from '#lib/utils/context.js';
+	import { pageScrollTarget, scrollEdges, wheelToHorizontal } from '#lib/utils/h-scroll.js';
+	import { activeMapFilter, MAP_FILTERS } from '#lib/utils/map/map-filters.js';
 
-	import classBuildingsIcon from '../../../assets/icons/class-buildings.svg?url';
-	import dormsIcon from '../../../assets/icons/dorms.svg?url';
-	import divisionsIcon from '../../../assets/icons/divisions.svg?url';
-	import unitsOfficesIcon from '../../../assets/icons/units-offices.svg?url';
-	import jeepneyIcon from '../../../assets/icons/jeepney.svg?url';
-	import landmarkIcon from '../../../assets/icons/landmark.svg?url';
-	import storeIcon from '../../../assets/icons/store.svg?url';
-	import eventIcon from '../../../assets/icons/event.svg?url';
-
-	type ChipId =
-		| 'buildings'
-		| 'dorms'
-		| 'colleges'
-		| 'divisions'
-		| 'organizations'
-		| 'offices'
-		| 'jeepney'
-		| 'landmarks'
-		| 'services'
-		| 'classes'
-		| 'events';
-
-	const chips: { id: ChipId; label: string; icon: string }[] = [
-		{ id: 'buildings', label: 'Class Buildings', icon: classBuildingsIcon },
-		{ id: 'classes', label: 'Classes', icon: classBuildingsIcon },
-		{ id: 'dorms', label: 'Dorms', icon: dormsIcon },
-		{ id: 'colleges', label: 'Colleges', icon: divisionsIcon },
-		{ id: 'divisions', label: 'Divisions', icon: divisionsIcon },
-		{ id: 'organizations', label: 'Student Orgs', icon: unitsOfficesIcon },
-		{ id: 'offices', label: 'Units & Offices', icon: unitsOfficesIcon },
-		...(campusTransit.enabled
-			? [
-					{
-						id: 'jeepney' as const,
-						label: 'Jeepney Routes',
-						icon: jeepneyIcon
-					}
-				]
-			: []),
-		{ id: 'landmarks', label: 'Landmarks', icon: landmarkIcon },
-		{ id: 'services', label: 'Stores', icon: storeIcon },
-		{ id: 'events', label: 'Events', icon: eventIcon }
-	];
+	const sheet = getSheetStore();
+	const mapToolsStore = getMapToolsStore();
+	const active = $derived(activeMapFilter());
 
 	let scroller = $state<HTMLDivElement | null>(null);
 	let canScrollMore = $state(false);
+	let canScrollBack = $state(false);
 
-	const activeId = $derived.by((): ChipId | null => {
-		if (searchInfo.category === 'events') return 'events';
-		if (searchInfo.category === 'classes') return 'classes';
-		if (searchInfo.category !== 'browse') return null;
-		const v = searchInfo.queryValue;
-		if (
-			v === 'buildings' ||
-			v === 'dorms' ||
-			v === 'colleges' ||
-			v === 'divisions' ||
-			v === 'organizations' ||
-			v === 'offices' ||
-			v === 'jeepney' ||
-			v === 'landmarks' ||
-			v === 'services'
-		) {
-			return v;
-		}
-		return null;
-	});
+	/** Visible width of the chip cut off at the left edge (0 if none). */
+	let leftCutPx = $state(0);
 
 	function syncScrollMore() {
 		const el = scroller;
 		if (!el) {
 			canScrollMore = false;
+			canScrollBack = false;
 			return;
 		}
-		// Hide chevron when every chip already fits / is scrolled into view.
-		const overflow = el.scrollWidth > el.clientWidth + 4;
-		const remaining = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
-		canScrollMore = overflow && remaining;
+		const edges = scrollEdges(el);
+		canScrollMore = edges.more;
+		canScrollBack = edges.back;
+		// Fade out exactly the chip cut off on the left, so no sliver of it
+		// shows (at the end of a short row it can stick out past a fixed fade).
+		const cut = ([...el.children] as HTMLElement[]).find(
+			(c) => c.offsetLeft < el.scrollLeft && c.offsetLeft + c.offsetWidth > el.scrollLeft
+		);
+		leftCutPx = cut ? cut.offsetLeft + cut.offsetWidth - el.scrollLeft : 0;
 	}
 
 	$effect(() => {
 		const el = scroller;
 		if (!el) return;
+		void active;
 		syncScrollMore();
 		const ro = new ResizeObserver(syncScrollMore);
 		ro.observe(el);
@@ -98,64 +49,81 @@
 		};
 	});
 
-	function handleChip(id: ChipId) {
-		if (id === 'events') {
-			searchInfo.updateQuery({
-				category: 'events',
-				type: 'result',
-				value: 'Campus events'
-			});
-			searchInfo.inputValue = '';
-			sidePanelStore.expand();
-			return;
-		}
-		if (id === 'classes') {
-			openBrowseClasses(searchInfo, sidePanelStore);
-			return;
-		}
-		if (id === 'jeepney') {
-			jeepneyStore.enableLayer();
-			openCampusBrowse(searchInfo, sidePanelStore, 'jeepney');
-			return;
-		}
-		openCampusBrowse(searchInfo, sidePanelStore, id as CampusBrowseTab);
+	/** Width of the faded edge (matches --fade-start / --fade-end). */
+	const EDGE_PX = 24;
+
+	/**
+	 * Page by whole chips: forward brings the first chip cut off on the right
+	 * to just inside the left fade; back brings the chip cut off on the left
+	 * to just inside the right fade. A fixed pixel step used to stop mid-chip,
+	 * leaving a sliver ("s" of "Dorms") beside the arrow.
+	 */
+	function scrollChips(direction: 1 | -1 = 1) {
+		const el = scroller;
+		if (!el) return;
+		const target = pageScrollTarget(el, [...el.children] as HTMLElement[], direction, EDGE_PX);
+		el.scrollTo({ left: target, behavior: 'smooth' });
 	}
 
-	function scrollChips() {
-		const step = Math.max(160, Math.round((scroller?.clientWidth ?? 240) * 0.55));
-		scroller?.scrollBy({ left: step, behavior: 'smooth' });
+	/** Trackpads / mice scroll vertically by default; convert to pan-x here. */
+	function onWheel(event: WheelEvent) {
+		const el = scroller;
+		if (el && wheelToHorizontal(el, event)) syncScrollMore();
 	}
 </script>
 
-<div class="map-filter-chips" role="toolbar" aria-label="Browse campus">
-	<div bind:this={scroller} class="map-filter-chips__scroll">
-		{#each chips as chip (chip.id)}
+<div class="map-filter-chips" role="toolbar" aria-label="Map pin filters">
+	{#if canScrollBack}
+		<button
+			type="button"
+			class="map-filter-chips__more"
+			aria-label="Show previous filters"
+			onclick={() => scrollChips(-1)}
+		>
+			<ChevronLeft size={14} aria-hidden="true" />
+		</button>
+	{/if}
+	<div
+		bind:this={scroller}
+		class="map-filter-chips__scroll"
+		class:map-filter-chips__scroll--fade-start={canScrollBack}
+		class:map-filter-chips__scroll--fade-end={canScrollMore}
+		style:--fade-clear={canScrollBack ? `${Math.max(14, leftCutPx)}px` : null}
+		onwheel={onWheel}
+	>
+		{#if active && active.id !== 'explore'}
 			<button
 				type="button"
-				class="map-filter-chips__chip"
-				class:map-filter-chips__chip--active={activeId === chip.id}
-				aria-pressed={activeId === chip.id}
-				onclick={() => handleChip(chip.id)}
+				class="map-filter-chips__chip map-filter-chips__chip--active"
+				onclick={sheet.expand}
 			>
-				<img
-					src={chip.icon}
-					alt=""
-					width="16"
-					height="16"
-					class="map-filter-chips__icon"
-					decoding="async"
-				/>
-				<span>{chip.label}</span>
+				<DesignIcon name={active.icon} size={18} />
+				{active.label}
 			</button>
-		{/each}
+			<a class="map-filter-chips__chip" href="/map">
+				<span class="map-filter-chips__icon"><DesignIcon name="close" size={18} /></span>
+				Clear
+			</a>
+		{:else}
+			{#each MAP_FILTERS as chip (chip.id)}
+				<a
+					class="map-filter-chips__chip"
+					class:map-filter-chips__chip--active={active?.id === chip.id}
+					aria-current={active?.id === chip.id ? 'page' : undefined}
+					href={chip.path}
+				>
+					<span class="map-filter-chips__icon"><DesignIcon name={chip.icon} size={18} /></span>
+					{chip.label}
+				</a>
+			{/each}
+		{/if}
 	</div>
-
 	{#if canScrollMore}
 		<button
 			type="button"
 			class="map-filter-chips__more"
 			aria-label="Show more filters"
-			onclick={scrollChips}
+			onclick={() => scrollChips(1)}
 		>
 			<ChevronRight size={14} aria-hidden="true" />
 		</button>
@@ -167,72 +135,137 @@
 		pointer-events: auto;
 		display: flex;
 		align-items: center;
-		gap: var(--map-filter-gap, 0.375rem);
+		gap: 0.5rem;
 		min-width: 0;
 		max-width: 100%;
-		height: var(--map-search-pill-height, 2.25rem);
 	}
 
 	.map-filter-chips__scroll {
+		/* Chips measure offsetLeft against the scroller (see scrollChips). */
+		position: relative;
 		display: flex;
 		flex: 1 1 auto;
 		align-items: center;
-		gap: var(--map-filter-gap, 0.375rem);
+		gap: 0.5rem;
 		min-width: 0;
 		overflow-x: auto;
 		overscroll-behavior-x: contain;
+		touch-action: pan-x;
 		scrollbar-width: none;
+		/* Swipes settle on a chip edge, clear of the faded margin. */
+		scroll-snap-type: x proximity;
+		scroll-padding-inline: 1.5rem;
+		/* overflow-x clips the other axis too: pad (and pull back) so the chip
+       shadows are not shaved off at the top, bottom and ends. */
+		padding: 0.75rem;
+		margin: -0.75rem;
+	}
+
+	/* Tablets run the row to the screen's edge; nothing to pull back there. */
+	@media (min-width: 48rem) and (max-width: 63.99rem) {
+		.map-filter-chips__scroll {
+			margin-right: 0;
+		}
+	}
+
+	.map-filter-chips__chip {
+		scroll-snap-align: start;
 	}
 
 	.map-filter-chips__scroll::-webkit-scrollbar {
 		display: none;
 	}
 
-	.map-filter-chips__chip {
-		display: inline-flex;
-		flex-shrink: 0;
-		align-items: center;
-		gap: 0.375rem;
-		height: var(--map-chip-height, 1.875rem);
-		margin: 0;
-		padding: 0 0.625rem;
-		border: none;
-		border-radius: 0.5rem;
-		background: #fff;
-		color: #332529;
-		font: inherit;
-		font-size: 0.75rem;
-		line-height: 1;
-		white-space: nowrap;
-		box-shadow: var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2));
-		cursor: pointer;
+	.map-filter-chips__scroll--fade-start,
+	.map-filter-chips__scroll--fade-end {
+		--fade-start: 0px;
+		--fade-end: 0px;
+		/* Fully clear for most of the edge, then a short ramp: a chip scrolled
+       half past the arrow disappears instead of showing a sliver. */
+		mask-image: linear-gradient(
+			to right,
+			transparent 0,
+			transparent var(--fade-clear, calc(var(--fade-start) * 0.6)),
+			#000 calc(var(--fade-clear, calc(var(--fade-start) * 0.6)) + 0.625rem),
+			#000 calc(100% - var(--fade-end)),
+			transparent calc(100% - var(--fade-end) * 0.6),
+			transparent 100%
+		);
 	}
 
-	.map-filter-chips__chip--active {
-		box-shadow:
-			var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2)),
-			0 0 0 1px #8d1437;
+	.map-filter-chips__scroll--fade-start {
+		--fade-start: 1.5rem;
 	}
 
-	.map-filter-chips__icon {
-		width: 1rem;
-		height: 1rem;
+	.map-filter-chips__scroll--fade-end {
+		--fade-end: 1.5rem;
 	}
 
+	.map-filter-chips__chip,
 	.map-filter-chips__more {
 		display: inline-flex;
 		flex-shrink: 0;
 		align-items: center;
 		justify-content: center;
-		width: var(--map-chip-height, 1.875rem);
-		height: var(--map-chip-height, 1.875rem);
-		margin: 0;
-		padding: 0;
-		border: none;
-		border-radius: 999px;
-		background: #fff;
-		color: #8a8284;
-		box-shadow: var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2));
+		gap: 0.375rem;
+		height: 2.75rem;
+		border-radius: var(--radius-full);
+		background: var(--theme-surface);
+		color: var(--theme-text);
+		box-shadow: var(--shadow-control);
 		cursor: pointer;
+	}
+
+	.map-filter-chips__chip {
+		padding: 0 0.875rem;
+		font-size: 0.875rem;
+		font-weight: 600;
+		line-height: 1.3;
+		white-space: nowrap;
+	}
+
+	.map-filter-chips__more {
+		width: 2.75rem;
+	}
+
+	.map-filter-chips__chip:hover,
+	.map-filter-chips__more:hover {
+		background: var(--theme-soft);
+	}
+
+	.map-filter-chips__chip--active,
+	.map-filter-chips__chip--active:hover {
+		background: var(--theme-accent-fill);
+		color: #fff;
+	}
+
+	.map-filter-chips__chip:focus-visible,
+	.map-filter-chips__more:focus-visible {
+		outline: 3px solid var(--theme-focus);
+	}
+
+	.map-filter-chips__icon {
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: center;
+		width: 1.125rem;
+		height: 1.125rem;
+		color: var(--theme-accent-text);
+	}
+
+	/* A mouse needs the arrows; touch swipes the row off the edge. */
+	@media (hover: none) {
+		.map-filter-chips__more {
+			display: none;
+		}
+
+		.map-filter-chips__scroll {
+			mask-image: none;
+		}
+	}
+
+	.map-filter-chips__chip--active .map-filter-chips__icon {
+		color: inherit;
 	}
 </style>

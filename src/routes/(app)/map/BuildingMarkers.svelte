@@ -6,17 +6,20 @@
 	import { isClassBuilding } from '#lib/constants/content/categories/building.js';
 	import { getBuildingIdsWithClasses } from '#lib/functions/classes.remote.js';
 	import { getMapBuildingsData } from '#lib/functions/buildings.remote.js';
-	import { getMapStore, getSearchInfo, getTermStore } from '#lib/utils/context.js';
+	import {
+		getMapStore,
+		getSavedPlacesStore,
+		getSearchInfo,
+		getTermStore
+	} from '#lib/utils/context.js';
+	import { pinFilter } from '#lib/utils/map/map-filters.js';
 	import { hasLocation } from '#lib/utils/map/marker.js';
+	import { LABEL_MIN_ZOOM } from '#lib/utils/map/pin-layout.js';
 
-	interface Props {
-		showBuildingPins: boolean;
-		zoomLevel: number;
-	}
-
-	const { showBuildingPins, zoomLevel }: Props = $props();
 	const map = getMapStore();
 	const searchInfo = getSearchInfo();
+	const savedPlaces = getSavedPlacesStore();
+	const filter = $derived(pinFilter());
 	const termStore = getTermStore();
 	const buildings = await getMapBuildingsData();
 	const classVenueIds = $derived(
@@ -25,21 +28,7 @@
 		)
 	);
 
-	const filteredBuildings = $derived.by(() => {
-		return buildings;
-		/**
-		 * last implemented feature for filtered buildings: building matches filter
-		 */
-		// if (!loaded || !showBuildingPins) return [];
-		// return buildings.filter((building) => true);
-		// buildingMatchesTypeFilter(
-		// 	building,
-		// 	buildingTypeFilter.value,
-		// 	classVenuesStore.buildingIdsWithClasses
-		// )
-	});
-
-	function handleMarkerClick(building: (typeof filteredBuildings)[number]) {
+	function handleMarkerClick(building: (typeof buildings)[number]) {
 		return async () => {
 			await goto(resolve(`map/buildings/${building.id}`));
 			map.centerMarker([building.lon, building.lat]);
@@ -47,8 +36,8 @@
 	}
 </script>
 
-{#each filteredBuildings as building (building.id)}
-	{#if hasLocation(building) && (map.withinZoom(zoomLevel) || searchInfo.isActiveMarker(building.buildingName, 'building'))}
+{#each buildings as building (building.id)}
+	{#if hasLocation(building) && (!filter || filter === 'building')}
 		<MapEntityPin
 			label={building.buildingName}
 			target={{
@@ -58,12 +47,12 @@
 				version: building.version
 			}}
 			active={searchInfo.isActiveMarker(building.buildingName, 'building')}
-			dimmed={searchInfo.hasActiveResult()}
 			onclick={handleMarkerClick(building)}
 			lngLat={[building.lon, building.lat]}
-			labelVisible={map.withinZoom(18)}
+			labelVisible={map.withinZoom(LABEL_MIN_ZOOM)}
+			starred={savedPlaces.isSaved(`/map/buildings/${building.id}`)}
 		>
-			<PinGlyph name={isClassBuilding(building, classVenueIds) ? 'school' : 'building'} size={20} />
+			<PinGlyph name={isClassBuilding(building, classVenueIds) ? 'school' : 'building'} size={17} />
 		</MapEntityPin>
 	{/if}
 {/each}

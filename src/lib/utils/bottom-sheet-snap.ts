@@ -1,3 +1,7 @@
+/** Where the map's card is a pull-up sheet instead. InfoPanel's CSS repeats it. */
+export const PHONE_SHEET_MEDIA =
+	'(max-width: 47.99rem) and (min-height: 500.02px), (max-width: 47.99rem) and (orientation: portrait)';
+
 /** Snap points for the mobile entity bottom sheet (GMaps-style). */
 export type BottomSheetSnap = 'peek' | 'expanded';
 

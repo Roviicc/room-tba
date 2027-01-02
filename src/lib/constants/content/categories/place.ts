@@ -46,3 +46,9 @@ export function placeDirectoryLabel(value: unknown): string | null {
 	if (category === 'tourist-spot') return 'Landmark · Tourist spot';
 	return `Service / establishment · ${PLACE_CATEGORY_LABELS[category]}`;
 }
+
+/** The list a place is in: food, landmarks, or every other service. */
+export function placeKind(value: unknown): 'food' | 'landmark' | 'service' {
+	if (isPlaceLandmark(value)) return 'landmark';
+	return normalizePlaceCategory(value) === 'food' ? 'food' : 'service';
+}

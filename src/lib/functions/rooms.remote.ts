@@ -6,6 +6,7 @@ import { error } from '@sveltejs/kit';
 import { createRoom, updateRoom, type RoomCreateInput } from '#lib/services/admin/actions.js';
 import { saveEntityCreate, saveEntityEdit } from '#lib/services/contribution/entity-edit.js';
 import { eq } from 'drizzle-orm';
+import * as v from 'valibot';
 
 /** Every room in one building, with its division name. */
 export const getRoomsByBuildingId = query(TableIdSchema, async (id) => {
@@ -19,6 +20,15 @@ export const getRoomsByBuildingId = query(TableIdSchema, async (id) => {
 		.leftJoin(divisionsTable, eq(divisionsTable.id, roomsTable.divisionId))
 		.where(eq(roomsTable.buildingId, id))
 		.orderBy(roomsTable.code);
+});
+
+/** The room a class lists, by its code. */
+export const getRoomIdByCode = query(v.pipe(v.string(), v.maxLength(80)), async (code) => {
+	const [room] = await db
+		.select({ id: roomsTable.id })
+		.from(roomsTable)
+		.where(eq(roomsTable.code, code));
+	return room?.id ?? null;
 });
 
 /** One room by id. */

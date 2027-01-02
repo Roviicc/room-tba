@@ -1,129 +1,139 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import DesignIcon from '#lib/components/DesignIcon.svelte';
+	import { primaryTab, PRIMARY_TABS } from '#lib/utils/map/primary-tabs.js';
 	import AppMenu from '../status-bar/AppMenu.svelte';
-	import mapIcon from '../../../assets/icons/map.svg?url';
-	import plannerIcon from '../../../assets/icons/planner.svg?url';
 
-	const links = [
-		{ href: resolve('map'), label: 'Map', icon: mapIcon, routeId: '/(app)/map' },
-		{
-			href: resolve('map/planner'),
-			label: 'Planner',
-			icon: plannerIcon,
-			routeId: '/(app)/map/planner'
-		}
-	];
-	const onPlanner = $derived(page.route.id?.startsWith('/(app)/map/planner') ?? false);
+	let menuOpen = $state(false);
+	/** While the menu is open it is the one "you are here"; the tab under it
+	 * must not also look selected. */
+	const active = $derived(menuOpen ? null : primaryTab(page.route.id));
 </script>
 
-<nav
-	class="mobile-bottom-nav pointer-events-auto box-border grid min-h-[3.75rem] w-full grid-cols-[1fr_1fr_1fr] items-center gap-x-[0.15rem] p-[0.4rem_0.4rem_calc(0.4rem+env(safe-area-inset-bottom,0px))]"
-	aria-label="Primary"
->
-	{#each links as link (link.href)}
-		{@const active = onPlanner === (link.routeId === '/(app)/map/planner')}
+<nav class="mobile-bottom-nav" aria-label="Primary">
+	{#each PRIMARY_TABS as tab (tab.id)}
 		<a
-			href={link.href}
-			class="mobile-bottom-nav__item m-0 flex min-h-12 min-w-0 cursor-pointer flex-col items-center justify-center gap-[0.2rem] rounded-xl border-none px-[0.1rem] py-[0.3rem] no-underline"
-			class:mobile-bottom-nav__item--active={active}
-			aria-current={active ? 'page' : undefined}
+			href={tab.path}
+			class="item"
+			class:active={active === tab.id}
+			aria-current={active === tab.id ? 'page' : undefined}
 		>
-			<img
-				src={link.icon}
-				alt=""
-				width="24"
-				height="24"
-				decoding="async"
-				class="h-6 w-6 opacity-[0.92]"
-			/>
-			<span class="max-w-full overflow-hidden text-ellipsis whitespace-nowrap">{link.label}</span>
+			<span class="icon"><DesignIcon name={`${tab.id}-line`} size={22} /></span>
+			<span class="label">{tab.label}</span>
 		</a>
 	{/each}
-	<AppMenu />
+	<AppMenu bind:open={menuOpen} />
 </nav>
 
 <style>
 	.mobile-bottom-nav {
-		border: none;
-		border-top: 1px solid var(--theme-border, #f0eaeb);
-		background: var(--theme-surface, #fff);
-		box-shadow: 0 -2px 12px rgb(0 0 0 / 0.06);
-	}
-
-	.mobile-bottom-nav__item {
-		background: transparent;
-		color: var(--theme-text, #3a3032);
-		font: inherit;
-		font-size: 0.625rem;
-		font-weight: 500;
-		line-height: 1.1;
-	}
-
-	.mobile-bottom-nav__item--active {
-		background: var(--theme-accent-soft, #feeaea);
-		color: var(--theme-accent-text, #8d1437);
-	}
-
-	.mobile-bottom-nav__item--active img {
-		filter: invert(14%) sepia(62%) saturate(2800%) hue-rotate(325deg) brightness(85%) contrast(95%);
-	}
-
-	:global(:root[data-theme='dark']) .mobile-bottom-nav__item img {
-		filter: invert(1);
+		pointer-events: auto;
+		box-sizing: border-box;
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		width: 100%;
+		/* 72px, plus the phone's own home bar. */
+		height: var(--mobile-bottom-nav-height);
+		padding-bottom: env(safe-area-inset-bottom, 0px);
+		border-top: 1px solid var(--theme-line);
+		background: var(--theme-surface);
 	}
 
 	/* AppMenu ships its own chip styling for the status bar; here it has to read
-     as the fifth tab, so strip the chip chrome and match .mobile-bottom-nav__item. */
+     as the fourth tab, so its trigger shares every rule with the tabs. */
 	.mobile-bottom-nav :global(.app-menu) {
-		display: flex;
 		min-width: 0;
-		justify-content: center;
-		/* The wrapper is the grid cell; stretch it so the trigger can fill the same
-       row box as the sibling tabs and their labels sit on one baseline. */
-		align-self: stretch;
 	}
 
-	.mobile-bottom-nav :global(.app-menu__trigger) {
+	.item,
+	.mobile-bottom-nav :global(.app-menu button.app-menu__trigger) {
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		justify-content: center;
-		gap: 0.2rem;
+		gap: 0.1875rem;
+		box-sizing: border-box;
 		width: 100%;
 		min-width: 0;
-		/* map-chrome-chip pins a fixed height; unpin it so the trigger grows to the
-       same 58px as its siblings instead of sitting 10px short. */
 		height: 100%;
-		min-height: 3rem;
 		margin: 0;
-		padding: 0.3rem 0.1rem;
+		padding: 0.625rem 0 0;
 		border: none;
-		border-radius: 0.75rem;
+		border-radius: 0;
 		background: transparent;
 		box-shadow: none;
-		color: var(--theme-text, #3a3032);
+		color: var(--theme-text-muted);
 		font: inherit;
-		font-size: 0.625rem;
-		font-weight: 500;
-		line-height: 1.1;
+		font-size: 0.75rem;
+		font-weight: 600;
+		line-height: 1.3;
+		cursor: pointer;
 	}
 
-	.mobile-bottom-nav :global(.app-menu__trigger svg) {
-		width: 1.5rem;
-		height: 1.5rem;
-		opacity: 0.92;
+	.icon,
+	.mobile-bottom-nav :global(.app-menu__trigger-icon),
+	.mobile-bottom-nav :global(.app-menu__trigger > .avatar) {
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: center;
+		width: 3.375rem;
+		height: 2rem;
+		border-radius: var(--radius-full);
 	}
 
-	.mobile-bottom-nav :global(.app-menu__trigger span) {
+	.active,
+	.mobile-bottom-nav :global(.app-menu button.app-menu__trigger[aria-expanded='true']) {
+		color: var(--theme-text);
+	}
+
+	.active .icon,
+	.mobile-bottom-nav :global(.app-menu__trigger[aria-expanded='true'] .app-menu__trigger-icon) {
+		background: var(--theme-accent-soft);
+		color: var(--theme-accent-text);
+	}
+
+	.item:focus-visible,
+	.mobile-bottom-nav :global(.app-menu button.app-menu__trigger:focus-visible) {
+		outline: 3px solid var(--theme-focus);
+		outline-offset: -3px;
+	}
+
+	.label,
+	.mobile-bottom-nav :global(.app-menu__trigger-label) {
 		overflow: hidden;
 		max-width: 100%;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
-	.mobile-bottom-nav :global(.app-menu__trigger[aria-expanded='true']) {
-		background: var(--theme-accent-soft, #feeaea);
-		color: var(--theme-accent-text, #8d1437);
+	/* Phone landscape (Jakob audit macro 14): every pixel of height is map, so
+     the bar goes icon-only at 44px with four tabs. Labels stay in
+     the DOM, visually hidden, so each tab keeps its accessible name. */
+	@media (orientation: landscape) and (max-height: 500px) {
+		.mobile-bottom-nav {
+			grid-template-columns: repeat(4, minmax(0, 5.5rem));
+			justify-content: center;
+			column-gap: 0.75rem;
+			height: calc(2.75rem + env(safe-area-inset-bottom, 0px));
+			padding-inline: max(0.5rem, env(safe-area-inset-left, 0px))
+				max(0.5rem, env(safe-area-inset-right, 0px));
+		}
+
+		.item,
+		.mobile-bottom-nav :global(.app-menu button.app-menu__trigger) {
+			position: relative;
+			justify-content: center;
+			padding: 0;
+		}
+
+		.label,
+		.mobile-bottom-nav :global(.app-menu__trigger-label) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+			white-space: nowrap;
+		}
 	}
 </style>

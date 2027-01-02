@@ -51,6 +51,7 @@
 		initSavedPlacesStore,
 		initMapEditStore,
 		initMapTypeStore,
+		initSheetStore,
 		initThemeStore,
 		getToast,
 		initEscapeActions,
@@ -72,6 +73,7 @@
 	import AccountSettingsModal from '#lib/components/AccountSettingsModal.svelte';
 	import ManageUsersModal from '#lib/components/modal/ManageUsersModal.svelte';
 	import ToastStore from '#lib/stores/new/ui/ToastStore.svelte.js';
+	import SheetStore from '#lib/stores/new/ui/SheetStore.svelte.js';
 	import ThemeStore from '#lib/stores/new/ui/ThemeStore.svelte.js';
 	import EscapeActions from '#lib/stores/new/ui/EscapeActionStack.svelte.js';
 
@@ -132,7 +134,7 @@
 	initThemeStore(new ThemeStore());
 	initMapTypeStore(new MapTypeStore());
 	initEscapeActions(new EscapeActions());
-	initMapStore(new MapStore());
+	initMapStore(new MapStore(initSheetStore(new SheetStore())));
 	initTravelTimeStore(new TravelTimeStore());
 	initMapToolsStore(new MapToolsStore());
 	initMeasureRouteStore(new MeasureRouteStore());
@@ -218,7 +220,7 @@
 
 <div class={isMapRoute ? 'flex h-dvh min-h-0 flex-col' : undefined}>
 	{#if isMapRoute}
-		<div class="relative z-30 hidden shrink-0 sm:block">
+		<div class="relative z-30 hidden shrink-0 lg:block">
 			<DesktopTopBar />
 		</div>
 	{/if}

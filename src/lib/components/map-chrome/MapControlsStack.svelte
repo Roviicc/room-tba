@@ -1,28 +1,19 @@
 <script lang="ts">
-	import Locate from '@lucide/svelte/icons/locate';
 	import LocateFixed from '@lucide/svelte/icons/locate-fixed';
 	import Navigation2 from '@lucide/svelte/icons/navigation-2';
 	import type { MapLibreEvent } from 'maplibre-gl';
-	import { isMap2DPitch } from '#lib/constants/map/dimension.js';
-	// import { userLocation, map } from '#lib/stores.svelte.js';
-	import compassIcon from '../../../assets/icons/compass.svg?url';
+	import { MediaQuery } from 'svelte/reactivity';
+	import DesignIcon from '#lib/components/DesignIcon.svelte';
+	import { CAMPUS_DEFAULT_CAMERA } from '#lib/constants/map/terrain.js';
 	import { getMapStore, getUserLocation } from '#lib/utils/context.js';
 
-	type Props = {
-		/** Mobile Figma: locate / 2D / zoom only (no compass). */
-		hideCompass?: boolean;
-	};
-
-	let { hideCompass = false }: Props = $props();
 	const map = getMapStore();
 	const userLocation = getUserLocation();
+	/** Null until the map reports its camera. */
+	let bearing = $state<number | null>(null);
 
-	let bearing = $state(0);
-	let pitch = $state(0);
-
-	const is2D = $derived(isMap2DPitch(pitch));
-	/** compass.svg has N + red tip upright at 0°; counter-rotate with map bearing. */
-	const northRotation = $derived(-bearing);
+	/** Touch screens zoom with a pinch; +/- buttons are a mouse affordance. */
+	const touch = new MediaQuery('(pointer: coarse)');
 
 	const followMode = $derived(userLocation.followMode);
 	const locateLabel = $derived(
@@ -34,32 +25,27 @@
 					: 'Following your location'
 				: 'My location'
 	);
-
-	function stopFollowing(event: MapLibreEvent<unknown>) {
-		if (event.originalEvent) userLocation.followMode = 'off';
-	}
-
-	function syncCamera() {
-		const mapInstance = map.getRawInstance();
-		if (!mapInstance) return;
-		bearing = mapInstance.getBearing();
-		pitch = mapInstance.getPitch();
-	}
+	/** Only while the map is turned, so a twist can be undone with one tap. A
+	 * degree of drift still counts as home. */
+	const turned = $derived(
+		bearing !== null &&
+			Math.abs(((((bearing - CAMPUS_DEFAULT_CAMERA.bearing + 180) % 360) + 360) % 360) - 180) > 1
+	);
 
 	$effect(() => {
 		const mapInstance = map.getRawInstance();
 		if (!mapInstance) return;
-		syncCamera();
-		const onChange = () => syncCamera();
-		mapInstance.on('rotate', onChange);
-		mapInstance.on('pitch', onChange);
-		mapInstance.on('move', onChange);
+		const sync = () => (bearing = mapInstance.getBearing());
+		// A hand on the map ends following. Its own moves have no originalEvent.
+		const stopFollowing = (event: MapLibreEvent<unknown>) => {
+			if (event.originalEvent) userLocation.followMode = 'off';
+		};
+		sync();
+		mapInstance.on('rotate', sync);
 		mapInstance.on('dragstart', stopFollowing);
 		mapInstance.on('rotatestart', stopFollowing);
 		return () => {
-			mapInstance.off('rotate', onChange);
-			mapInstance.off('pitch', onChange);
-			mapInstance.off('move', onChange);
+			mapInstance.off('rotate', sync);
 			mapInstance.off('dragstart', stopFollowing);
 			mapInstance.off('rotatestart', stopFollowing);
 		};
@@ -72,150 +58,127 @@
 	}
 </script>
 
-<div
-	class={[
-		'pointer-events-auto flex flex-col items-center',
-		hideCompass ? 'gap-2 [--map-ctrl-size:2.75rem] [--map-ctrl-zoom-h:5.5rem]' : 'gap-1.5'
-	]}
-	aria-label="Map controls"
->
-	{#if !hideCompass}
+<div class="map-controls-stack" aria-label="Map controls">
+	{#if turned}
 		<button
 			type="button"
-			class="map-ctrl map-ctrl--compass m-0 box-border inline-flex h-[var(--map-ctrl-compass,2.5rem)] w-[var(--map-ctrl-compass,2.5rem)] cursor-pointer items-center justify-center overflow-hidden rounded-full border-none p-0"
-			aria-label="Reset map north"
-			title="Reset north"
+			class="map-ctrl map-ctrl--compass"
+			aria-label="Face north"
+			title="Face north"
 			onclick={() => map.resetNorth()}
 		>
-			<img
-				src={compassIcon}
-				alt=""
-				width="64"
-				height="64"
-				class="map-ctrl__compass-img block h-full w-full max-w-none origin-center"
-				style={`transform: rotate(${northRotation}deg)`}
-				decoding="async"
+			<svg
+				class="map-ctrl__compass-img"
+				style:transform="rotate({-(bearing ?? 0)}deg)"
+				viewBox="0 0 44 44"
+				width="44"
+				height="44"
 				aria-hidden="true"
-			/>
+			>
+				<path class="north" d="M22 8L27 22H17Z" />
+				<path class="south" d="M22 36L17 22H27Z" />
+			</svg>
 		</button>
 	{/if}
-
 	<button
 		type="button"
-		class={[
-			'map-ctrl m-0 box-border inline-flex h-[var(--map-ctrl-size,2.25rem)] w-[var(--map-ctrl-size,2.25rem)] cursor-pointer items-center justify-center border-none p-0',
-			hideCompass ? 'rounded-full' : 'rounded-[0.625rem]'
-		]}
-		class:map-ctrl--active={followMode !== 'off'}
+		class="map-ctrl"
+		class:map-ctrl--following={followMode !== 'off'}
 		aria-label={locateLabel}
 		title={locateLabel}
 		aria-pressed={followMode !== 'off'}
 		onclick={() => userLocation.cycleFollow(map)}
 	>
 		{#if followMode === 'heading'}
-			<Navigation2 size={18} aria-hidden="true" fill="currentColor" />
+			<Navigation2 size={22} aria-hidden="true" fill="currentColor" />
 		{:else if followMode === 'follow' && userLocation.coords}
-			<LocateFixed size={18} aria-hidden="true" />
+			<LocateFixed size={22} aria-hidden="true" />
 		{:else}
-			<Locate size={18} aria-hidden="true" />
+			<DesignIcon name="locate" size={22} />
 		{/if}
 	</button>
-
-	<button
-		type="button"
-		class={[
-			'map-ctrl map-ctrl--label m-0 box-border inline-flex h-[var(--map-ctrl-size,2.25rem)] w-[var(--map-ctrl-size,2.25rem)] cursor-pointer items-center justify-center border-none p-0 text-[0.75rem] font-bold',
-			hideCompass ? 'rounded-full' : 'rounded-[0.625rem]'
-		]}
-		class:map-ctrl--active={!is2D}
-		aria-label={is2D ? 'Switch to 3D map' : 'Switch to 2D map'}
-		title={is2D ? '3D' : '2D'}
-		aria-pressed={!is2D}
-		onclick={() => map.toggleDimension()}
-	>
-		{is2D ? '2D' : '3D'}
-	</button>
-
-	<div
-		class="map-ctrl-zoom flex h-[var(--map-ctrl-zoom-h,4.875rem)] w-[var(--map-ctrl-size,2.25rem)] flex-col overflow-hidden rounded-xl border-none"
-		role="group"
-		aria-label="Zoom"
-	>
-		<button
-			type="button"
-			class="map-ctrl-zoom__btn m-0 box-border inline-flex w-full flex-1 cursor-pointer items-center justify-center rounded-none border-none p-0 text-center text-[1.05rem] leading-none font-medium"
-			aria-label="Zoom in"
-			onclick={() => zoomBy(1)}
-		>
-			+
-		</button>
-		<button
-			type="button"
-			class="map-ctrl-zoom__btn m-0 box-border inline-flex w-full flex-1 cursor-pointer items-center justify-center rounded-none border-none p-0 text-center text-[1.05rem] leading-none font-medium"
-			aria-label="Zoom out"
-			onclick={() => zoomBy(-1)}
-		>
-			−
-		</button>
-	</div>
+	{#if !touch.current}
+		<div class="map-ctrl-zoom" role="group" aria-label="Zoom">
+			<button type="button" class="map-ctrl" aria-label="Zoom in" onclick={() => zoomBy(1)}>
+				<DesignIcon name="plus" size={22} />
+			</button>
+			<button type="button" class="map-ctrl" aria-label="Zoom out" onclick={() => zoomBy(-1)}>
+				<DesignIcon name="minus" size={22} />
+			</button>
+		</div>
+	{/if}
 </div>
 
 <style>
+	.map-controls-stack,
+	.map-ctrl-zoom {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+
+	.map-controls-stack {
+		pointer-events: auto;
+	}
+
 	.map-ctrl {
-		background: var(--theme-surface, #fff);
-		color: var(--theme-accent-text, #8d1437);
-		box-shadow: var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2));
+		display: inline-flex;
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: center;
+		width: 2.75rem;
+		height: 2.75rem;
+		border-radius: var(--radius-full);
+		background: var(--theme-surface);
+		color: var(--theme-text);
+		box-shadow: var(--shadow-control);
+		cursor: pointer;
+	}
+
+	.map-ctrl:hover {
+		background: var(--theme-soft);
+	}
+
+	.map-ctrl:focus-visible {
+		outline: 3px solid var(--theme-focus);
+	}
+
+	/* Following: the button turns the blue of the location dot, the way
+     Google Maps marks an active locate. */
+	.map-ctrl--following {
+		color: var(--theme-you);
 	}
 
 	.map-ctrl--compass {
-		background: var(--theme-surface, #fff);
-		box-shadow: var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2));
-	}
-
-	.map-ctrl--compass:hover {
-		background: var(--theme-surface, #fff);
+		animation: map-ctrl-compass-in var(--motion-duration-fast, 150ms) ease-out;
 	}
 
 	.map-ctrl__compass-img {
 		transition: transform 80ms linear;
 	}
 
-	@media (prefers-reduced-motion: reduce) {
-		.map-ctrl__compass-img {
-			transition: none;
+	.north {
+		fill: var(--theme-accent-text);
+	}
+
+	.south {
+		fill: var(--theme-line-strong);
+	}
+
+	@keyframes map-ctrl-compass-in {
+		from {
+			opacity: 0;
+			transform: scale(0.8);
 		}
 	}
 
-	.map-ctrl--label {
-		font-family: Figtree, system-ui, sans-serif;
-		color: var(--theme-text, #111);
-	}
+	@media (prefers-reduced-motion: reduce) {
+		.map-ctrl--compass {
+			animation: none;
+		}
 
-	.map-ctrl--active {
-		background: var(--theme-accent-soft, #feeaea);
-		color: var(--theme-accent-text, #8d1437);
-	}
-
-	.map-ctrl-zoom {
-		background: var(--theme-surface, #fff);
-		box-shadow: var(--shadow-search, 0 1px 3.5px rgb(58 58 71 / 0.2));
-	}
-
-	.map-ctrl-zoom__btn {
-		background: transparent;
-		color: var(--theme-text, #111);
-		font-family: inherit;
-	}
-
-	.map-ctrl-zoom__btn + .map-ctrl-zoom__btn {
-		border-top: 1px solid rgb(51 37 41 / 0.12);
-	}
-
-	.map-ctrl:hover {
-		background: var(--theme-surface, #fafafa);
-	}
-
-	.map-ctrl-zoom__btn:hover {
-		background: rgb(0 0 0 / 0.04);
+		.map-ctrl__compass-img {
+			transition: none;
+		}
 	}
 </style>

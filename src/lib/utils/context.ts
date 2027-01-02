@@ -32,6 +32,7 @@ import type SavedPlacesStore from '#lib/stores/new/data/SavedPlacesStore.svelte.
 import type MapEditStore from '#lib/stores/new/editor/MapEditStore.svelte.ts';
 import type MapTypeStore from '#lib/stores/new/map/MapTypeStore.svelte.ts';
 import type ThemeStore from '#lib/stores/new/ui/ThemeStore.svelte.ts';
+import type SheetStore from '#lib/stores/new/ui/SheetStore.svelte.ts';
 export type AppContextData =
 	| {
 			buildings: Building[];
@@ -94,4 +95,5 @@ export const [getAnnouncementsStore, initAnnouncementsStore] = createContext<Ann
 export const [getSavedPlacesStore, initSavedPlacesStore] = createContext<SavedPlacesStore>();
 export const [getMapEditStore, initMapEditStore] = createContext<MapEditStore>();
 export const [getThemeStore, initThemeStore] = createContext<ThemeStore>();
+export const [getSheetStore, initSheetStore] = createContext<SheetStore>();
 export const [getMapTypeStore, initMapTypeStore] = createContext<MapTypeStore>();

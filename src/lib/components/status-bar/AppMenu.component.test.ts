@@ -65,7 +65,7 @@ describe('AppMenu review entry', () => {
 		proposalsStore.pendingCount = 3;
 		render(AppMenu, { props: { onSignOut: () => {} } });
 
-		await fireEvent.click(screen.getByRole('button', { name: /app menu/i }));
+		await fireEvent.click(screen.getByRole('button', { name: 'You' }));
 
 		const reviewLink = screen.getByRole('link', { name: /review suggested edits/i });
 		expect(reviewLink).toBeVisible();
@@ -77,7 +77,7 @@ describe('AppMenu review entry', () => {
 		adminAuthStore.canReview = false;
 		render(AppMenu, { props: { onSignOut: () => {} } });
 
-		await fireEvent.click(screen.getByRole('button', { name: /app menu/i }));
+		await fireEvent.click(screen.getByRole('button', { name: 'You' }));
 
 		expect(screen.queryByRole('link', { name: /review suggested edits/i })).toBeNull();
 	});
@@ -93,14 +93,14 @@ describe('AppMenu editor tools entry', () => {
 	test('editors open the editor tools dialog', async () => {
 		adminAuthStore.canPublish = true;
 		render(AppMenu, { props: { onSignOut: () => {} } });
-		await fireEvent.click(screen.getByRole('button', { name: /app menu/i }));
+		await fireEvent.click(screen.getByRole('button', { name: 'You' }));
 		await fireEvent.click(screen.getByRole('button', { name: /editor tools/i }));
 		expect(modalStore.type).toBe('editor-tools');
 	});
 
 	test('contributors do not see editor tools', async () => {
 		render(AppMenu, { props: { onSignOut: () => {} } });
-		await fireEvent.click(screen.getByRole('button', { name: /app menu/i }));
+		await fireEvent.click(screen.getByRole('button', { name: 'You' }));
 		expect(screen.queryByRole('button', { name: /editor tools/i })).toBeNull();
 	});
 });
@@ -113,7 +113,7 @@ describe('AppMenu help entry', () => {
 
 	test('Help & FAQ links to the student FAQ page', async () => {
 		render(AppMenu, { props: { onSignOut: () => {} } });
-		await fireEvent.click(screen.getByRole('button', { name: /app menu/i }));
+		await fireEvent.click(screen.getByRole('button', { name: 'You' }));
 		const faq = screen.getByRole('link', { name: /help & faq/i });
 		expect(faq).toBeVisible();
 		expect(faq).toHaveAttribute('href', '/faq');
@@ -121,7 +121,7 @@ describe('AppMenu help entry', () => {
 
 	test("'How Room TBA works' opens the landing modal on the welcome tab", async () => {
 		render(AppMenu, { props: { onSignOut: () => {} } });
-		await fireEvent.click(screen.getByRole('button', { name: /app menu/i }));
+		await fireEvent.click(screen.getByRole('button', { name: 'You' }));
 		await fireEvent.click(screen.getByRole('button', { name: /how room tba works/i }));
 		expect(modalStore.open).toBe(true);
 		expect(modalStore.type).toBe('landing');

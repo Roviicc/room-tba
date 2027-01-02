@@ -28,7 +28,7 @@
 
 <style>
 	.user-location-pin {
-		background-color: #4285f4;
+		background-color: var(--theme-you);
 		border: 3px solid white;
 		box-sizing: border-box;
 		box-shadow: 0 0 4px rgba(0, 0, 0, 0.3);

@@ -9,6 +9,9 @@ import { dismissEphemeralOverlays } from '../../../utils/overlay-stack.js';
 import { deactivateMapModesExcept } from '../../map/map-modes.js';
 import type { MapToolsSection, TerrainStatus } from '../../store-types.js';
 import { MediaQuery } from 'svelte/reactivity';
+import { untrack } from 'svelte';
+import { PHONE_SHEET_MEDIA } from '#lib/utils/bottom-sheet-snap.js';
+import type SheetStore from '../ui/SheetStore.svelte.js';
 // import { isMap2DPitch, THREE_D_PITCH } from '#lib/constants/map/dimension.js';
 // import { enterFlatMapDimension, enterTiltedMapDimension } from '#lib/utils/map/map-dimension-layers.js';
 // import { terrainStore } from '#lib/stores.svelte.js';
@@ -23,9 +26,10 @@ type InitialMapOptions = Pick<
 >;
 
 export class MapStore {
-	private static SIDEPANEL_WIDTH = 4 * 96;
+	/** Map left above a sheet, at least: enough for a pin to stand in. */
+	private static MIN_STRIP = 96;
 	private mapInstance: maplibre.MapLibreMap | undefined = $state.raw();
-	private md: MediaQuery;
+	private phone: MediaQuery;
 	// Emphasize buildings hosting the user's planner classes; dim other pins.
 	// highlightMyBuildings: boolean = $state(false);
 	/** Org/place pins are also zoom-gated in Map.svelte. The legend reads this
@@ -33,7 +37,7 @@ export class MapStore {
 	options: InitialMapOptions = $state({
 		maxBounds: CAMPUS_MAX_BOUNDS,
 		center: CAMPUS_DEFAULT_CAMERA.center,
-		zoom: 17,
+		zoom: CAMPUS_DEFAULT_CAMERA.zoom,
 		pitch: CAMPUS_DEFAULT_CAMERA.pitch,
 		bearing: CAMPUS_DEFAULT_CAMERA.bearing,
 		minZoom: 13
@@ -44,8 +48,8 @@ export class MapStore {
 	draftPin: { lat: number; lon: number } | null = $state(null);
 	// private viewFilter = $state<MarkerFilter>("all");
 
-	constructor() {
-		this.md = new MediaQuery('max-width:48rem');
+	constructor(private sheet: Pick<SheetStore, 'top'> = { top: 0 }) {
+		this.phone = new MediaQuery(PHONE_SHEET_MEDIA);
 	}
 
 	public getRawInstance = () => this.mapInstance;
@@ -91,17 +95,25 @@ export class MapStore {
 		this.mapInstance.fitBounds(bounds, { duration: 1000, padding: this.calculatePadding() });
 	}
 
+	/** The sheet has settled somewhere else: keep the same spot in view. */
+	public repad() {
+		this.mapInstance?.easeTo({ padding: this.calculatePadding(), duration: 300 });
+	}
+
+	public clearPadding() {
+		this.mapInstance?.easeTo({ padding: { top: 0, right: 0, bottom: 0, left: 0 }, duration: 300 });
+	}
+
 	private calculatePadding() {
-		if (this.md.current) {
-			return {
-				bottom: window.innerWidth / 2,
-				left: 0
-			};
+		if (this.phone.current) {
+			// Untracked: whoever asks must not fly again when the sheet moves.
+			const top = untrack(() => this.sheet.top);
+			const covered = top > 0 ? window.innerHeight - top : window.innerHeight * 0.45;
+			const room = window.innerHeight - MapStore.MIN_STRIP;
+			return { top: 0, right: 0, bottom: Math.round(Math.min(covered, room)), left: 0 };
 		}
-		return {
-			left: MapStore.SIDEPANEL_WIDTH,
-			bottom: 0
-		};
+		const card = window.innerWidth < 1024 ? 340 + 32 : 400 + 48;
+		return { top: 0, right: 0, bottom: 0, left: Math.min(card, window.innerWidth * 0.52) };
 	}
 
 	public isMapReady(): boolean {
@@ -128,7 +140,7 @@ export class MapStore {
 
 	public resetNorth() {
 		if (!this.mapInstance) return;
-		this.mapInstance.easeTo({ bearing: 0, duration: 400 });
+		this.mapInstance.easeTo({ bearing: CAMPUS_DEFAULT_CAMERA.bearing, duration: 400 });
 	}
 
 	withinZoom(zoomLevel: number): boolean {

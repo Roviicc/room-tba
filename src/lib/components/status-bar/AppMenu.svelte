@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Menu from '@lucide/svelte/icons/menu';
+	import DesignIcon from '#lib/components/DesignIcon.svelte';
 	import CalendarCheck from '@lucide/svelte/icons/calendar-check';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import CalendarX from '@lucide/svelte/icons/calendar-x';
@@ -55,9 +55,12 @@
 		/** Optional so the menu can be dropped into any chrome without each host
         re-implementing sign-out. */
 		onSignOut?: () => void | Promise<void>;
+		open?: boolean;
+		/** The last tab on phones, the last link of the bar on computers. */
+		variant?: 'tab' | 'bar';
 	};
 
-	const { onSignOut = defaultSignOut }: Props = $props();
+	let { onSignOut = defaultSignOut, open = $bindable(false), variant = 'tab' }: Props = $props();
 	const adminAuthStore = getAdminAuthStore();
 	const announcementsStore = getAnnouncementsStore();
 	const mapToolsStore = getMapToolsStore();
@@ -79,7 +82,6 @@
 		closePanel();
 	}
 
-	let open = $state(false);
 	let triggerEl = $state<HTMLButtonElement | null>(null);
 	let panelEl = $state<HTMLDivElement | null>(null);
 	let panelStyle = $state('');
@@ -241,16 +243,18 @@
 	<button
 		bind:this={triggerEl}
 		type="button"
-		class="app-menu__trigger map-chrome-chip"
+		class="app-menu__trigger {variant}"
 		aria-expanded={open}
 		aria-haspopup="dialog"
 		aria-controls="app-menu-panel"
-		aria-label="App menu"
+		aria-label="You"
 		onclick={toggleOpen}
 	>
-		<Menu size={14} aria-hidden="true" />
-		<span>Menu</span></button
-	>
+		<span class="app-menu__trigger-icon"
+			><DesignIcon name="you-line" size={variant === 'bar' ? 20 : 22} /></span
+		>
+		<span class="app-menu__trigger-label">You</span>
+	</button>
 
 	<div class="app-menu__shortcuts-host" aria-hidden="true">
 		<KeyboardShortcutsChip compact />
@@ -465,6 +469,36 @@
 
 	.app-menu__trigger {
 		cursor: pointer;
+	}
+
+	.app-menu__trigger-icon {
+		display: inline-flex;
+	}
+
+	.bar {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		height: 2.75rem;
+		padding-inline: 1rem;
+		border-radius: var(--radius-full);
+		color: var(--theme-text);
+		font-size: 0.875rem;
+		font-weight: 600;
+		line-height: 1.3;
+	}
+
+	.bar:hover {
+		background: var(--theme-soft);
+	}
+
+	.bar[aria-expanded='true'] {
+		background: var(--theme-accent-soft);
+		color: var(--theme-accent-text);
+	}
+
+	.bar:focus-visible {
+		outline: 3px solid var(--theme-focus);
 	}
 
 	.app-menu__shortcuts-host {
