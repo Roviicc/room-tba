@@ -34,8 +34,9 @@
 	const atStop = $derived(Boolean(page.params.stop && openId));
 	const reversed = $derived(page.url.searchParams.get('dir') === 'reverse');
 	const network = $derived(listing || atStop || (layers.jeeps && openId === null));
-	const routes = $derived(network || openId ? await getTransitRoutes() : []);
-	const listed = $derived(openId ? await getTransitRoute(openId) : null);
+	// Read as they arrive rather than awaited: the map draws what it has.
+	const routes = $derived(network || openId ? getTransitRoutes().current : undefined);
+	const listed = $derived(openId ? getTransitRoute(openId).current : undefined);
 	const ring = $derived.by(() => {
 		void theme.resolved;
 		return themeColor('pin-ring');
@@ -101,7 +102,7 @@
 	</MapEntityPin>
 {/snippet}
 
-{#if network || openId}
+{#if routes}
 	<!-- Together, so the open route stays over the others. -->
 	{#key `${network}:${openId}`}
 		{#if network}

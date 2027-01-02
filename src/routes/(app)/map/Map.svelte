@@ -324,11 +324,7 @@
 				<PinGlyph name="landmark" size={17} />
 			</MapEntityPin>
 		{/if}
-		<svelte:boundary>
-			{#snippet pending()}{/snippet}
-			{#snippet failed()}{/snippet}
-			<TransitLayer />
-		</svelte:boundary>
+		<TransitLayer />
 		<TrailLine />
 		<DirectionsLine />
 		<BuildingMarkers />

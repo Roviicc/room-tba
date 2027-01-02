@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { fade, fly } from 'svelte/transition';
-	import { X, Lock } from '@lucide/svelte';
-	import IconButton from '#lib/components/IconButton.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import PanelHeader from '#lib/components/ui/PanelHeader.svelte';
 	import { modalContentDismiss, modalContentReveal, overlayFade } from '#lib/utils/motion.js';
 	import { trapFocus } from '#lib/utils/focus-trap.js';
 	import EntityEditorFormField from '#lib/components/editor/EntityEditorFormField.svelte';
@@ -59,7 +59,11 @@
 		turnstileMountKey += 1;
 	}
 
+	let showForgotPassword = $state(false);
 	const isSignup = $derived(mode === 'signup');
+	const title = $derived(
+		showForgotPassword ? 'Reset password' : isSignup ? 'Create an account' : 'Sign in'
+	);
 
 	function switchMode(next: Mode) {
 		mode = next;
@@ -69,7 +73,6 @@
 		if (next === 'signup') username = '';
 	}
 
-	let showForgotPassword = $state(false);
 	let forgotLoginDraft = $state('');
 	let forgotPasswordSending = $state(false);
 	let forgotPasswordSent = $state(false);
@@ -181,30 +184,50 @@
 >
 	<div
 		bind:this={loginFrameEl}
-		class="login-frame w-[min(22rem,100%)] overflow-hidden rounded-xl"
+		class="login-frame max-h-full w-[min(24rem,100%)] overflow-y-auto rounded-2xl"
 		role="dialog"
 		aria-modal="true"
 		aria-labelledby="admin-login-title"
 		in:fly={modalContentReveal(reducedMotion.current)}
 		out:fly={modalContentDismiss(reducedMotion.current)}
 	>
-		<header class="login-header flex items-center justify-between px-4 py-3">
-			<div class="login-title flex items-center gap-2 font-semibold" id="admin-login-title">
-				<Lock size={16} aria-hidden="true" />
-				<span>
-					{isSignup ? 'Create contributor account' : 'Contributor sign in'}
-				</span>
-			</div>
-			<IconButton size="sm" shape="rounded" label="Close login" onclick={close}>
-				<X size={18} aria-hidden="true" />
-			</IconButton>
+		<header>
+			<PanelHeader titleId="admin-login-title" {title} onclose={close} />
 		</header>
-		<form class="login-body entity-editor-form p-4" onsubmit={submit}>
+		<form class="login-body entity-editor-form" onsubmit={submit}>
+			{#if googleEnabled && !showForgotPassword}
+				<button
+					type="button"
+					class="google-login-btn"
+					onclick={signInWithGoogle}
+					disabled={googleLoading || adminAuthStore.loading}
+				>
+					<svg viewBox="0 0 48 48" width="16" height="16" aria-hidden="true">
+						<path
+							fill="#EA4335"
+							d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
+						/>
+						<path
+							fill="#4285F4"
+							d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
+						/>
+						<path
+							fill="#FBBC05"
+							d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
+						/>
+						<path
+							fill="#34A853"
+							d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
+						/>
+					</svg>
+					{googleLoading ? 'Redirecting…' : 'Continue with Google'}
+				</button>
+				<div class="login-divider" aria-hidden="true">or</div>
+			{/if}
 			{#if !showForgotPassword}
 				{#if isSignup}
-					<p class="login-lead mx-0 mt-0 mb-1 text-[0.8125rem]/[1.45]">
-						Create a free contributor account so your proposals are credited to you and your
-						username is reserved. Editors and admins sign in here too.
+					<p class="login-lead">
+						It’s free, and your approved edits are credited to your username.
 					</p>
 				{/if}
 				<EntityEditorFormField
@@ -262,14 +285,6 @@
 							/>
 						{/snippet}
 					</EntityEditorFormField>
-				{:else}
-					<button
-						type="button"
-						class="forgot-password-link cursor-pointer self-start border-none p-0 text-[0.75rem] font-semibold underline underline-offset-2"
-						onclick={() => (showForgotPassword = true)}
-					>
-						Forgot password?
-					</button>
 				{/if}
 			{/if}
 			{#if turnstileEnabled && !showForgotPassword}
@@ -288,27 +303,16 @@
 					saving={adminAuthStore.loading}
 					disabled={turnstileEnabled && !turnstileToken}
 				/>
-				<p class="login-mode-toggle mx-0 mt-1 mb-0 text-center text-[0.8125rem]/[1.45]">
+				<div class="login-pair">
 					{#if isSignup}
-						Already have an account?
-						<button
-							type="button"
-							class="login-mode-btn ml-1 cursor-pointer border-none p-0 font-semibold underline underline-offset-2"
-							onclick={() => switchMode('signin')}
-						>
-							Sign in
-						</button>
+						<Button kind="secondary" onclick={() => switchMode('signin')}>I have an account</Button>
 					{:else}
-						No account yet?
-						<button
-							type="button"
-							class="login-mode-btn ml-1 cursor-pointer border-none p-0 font-semibold underline underline-offset-2"
-							onclick={() => switchMode('signup')}
-						>
-							Sign up
-						</button>
+						<Button kind="secondary" onclick={() => switchMode('signup')}>Create account</Button>
+						<Button kind="secondary" onclick={() => (showForgotPassword = true)}>
+							Forgot password
+						</Button>
 					{/if}
-				</p>
+				</div>
 			{/if}
 			{#if showForgotPassword}
 				<div class="flex flex-col gap-2">
@@ -362,42 +366,8 @@
 					{/if}
 				</div>
 			{/if}
-			{#if googleEnabled && !showForgotPassword}
-				<div
-					class="login-divider mx-0 my-1 flex items-center gap-2 text-[0.75rem] before:flex-1 before:content-[''] after:flex-1 after:content-['']"
-					aria-hidden="true"
-				>
-					or
-				</div>
-				<button
-					type="button"
-					class="google-login-btn box-border flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-3 py-2 text-[0.875rem] font-semibold focus-visible:outline-offset-1 disabled:cursor-not-allowed disabled:opacity-60 [&:hover:not(:disabled)]:outline-offset-1"
-					onclick={signInWithGoogle}
-					disabled={googleLoading || adminAuthStore.loading}
-				>
-					<svg viewBox="0 0 48 48" width="16" height="16" aria-hidden="true">
-						<path
-							fill="#EA4335"
-							d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-						/>
-						<path
-							fill="#4285F4"
-							d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-						/>
-						<path
-							fill="#FBBC05"
-							d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-						/>
-						<path
-							fill="#34A853"
-							d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-						/>
-					</svg>
-					{googleLoading ? 'Redirecting…' : 'Continue with Google'}
-				</button>
-			{/if}
 		</form>
-		<p class="login-footer m-0 px-4 pt-3 pb-4 text-center text-[0.8125rem]/[1.5]">
+		<p class="login-footer px-5 pt-3 pb-4 text-center">
 			Need editor access?
 			<a
 				href={MESSENGER_MAINTAIN_TARGET}
@@ -414,61 +384,104 @@
 
 <style>
 	.login-overlay {
-		background-color: rgba(8, 12, 22, 0.55);
+		background-color: rgb(13 10 9 / 0.5);
 	}
+
 	.login-frame {
-		background: var(--theme-surface, white);
-		box-shadow: 0 18px 38px rgba(0, 0, 0, 0.3);
+		background: var(--theme-surface);
+		box-shadow: var(--shadow-panel);
+		color: var(--theme-text);
 	}
-	.login-header {
-		border-bottom: 1px solid var(--theme-border, hsl(0, 0%, 92%));
+
+	header {
+		padding: 1.25rem 1.25rem 0;
 	}
-	.login-title {
-		color: var(--theme-text, hsl(0, 0%, 15%));
+
+	.login-body {
+		display: grid;
+		gap: 0.75rem;
+		padding: 1rem 1.25rem;
 	}
+
 	.login-body :global(.entity-editor-submit) {
 		width: 100%;
+		min-height: 3rem;
+		border-radius: var(--radius-xl);
+		font-size: 1rem;
 	}
-	.login-lead {
-		color: var(--theme-text-2, hsl(0, 0%, 38%));
+
+	.login-body :global(input) {
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 3rem;
+		padding: 0.75rem 0.875rem;
+		border: 1px solid var(--theme-control-line, var(--theme-text-muted));
+		border-radius: var(--radius-xl);
+		background: var(--theme-surface);
+		color: var(--theme-text);
+		font-size: 1rem;
 	}
-	.login-mode-toggle {
-		color: var(--theme-text-2, hsl(0, 0%, 38%));
+
+	.login-body :global(input:focus-visible),
+	.google-login-btn:focus-visible {
+		outline: 3px solid var(--theme-focus);
 	}
-	.login-mode-btn {
-		background: none;
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
-	}
-	.login-mode-btn:hover,
-	.login-mode-btn:focus-visible {
-		color: var(--theme-accent-text, hsl(5, 53%, 24%));
-	}
+
+	.login-lead,
 	.login-footer {
-		border-top: 1px solid var(--theme-border, hsl(0, 0%, 92%));
-		color: var(--theme-text-2, hsl(0, 0%, 38%));
+		color: var(--theme-text-muted);
+		font-size: 0.875rem;
+		line-height: 1.4;
 	}
-	.login-footer-link {
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
+
+	.login-pair {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+		gap: 0.5rem;
 	}
+
+	.login-footer {
+		border-top: 1px solid var(--theme-line);
+	}
+
+	.login-footer-link,
+	.forgot-password-link {
+		color: var(--theme-accent-text);
+	}
+
 	.login-divider {
-		color: var(--theme-text-muted, hsl(0, 0%, 55%));
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		color: var(--theme-text-muted);
+		font-size: 0.75rem;
 	}
+
 	.login-divider::before,
 	.login-divider::after {
-		border-top: 1px solid var(--theme-border, hsl(0, 0%, 90%));
+		content: '';
+		flex: 1;
+		border-top: 1px solid var(--theme-line);
 	}
+
 	.google-login-btn {
-		border: 1px solid var(--theme-border, hsl(0, 0%, 82%));
-		background: var(--theme-surface, white);
-		color: var(--theme-text-2, hsl(0, 0%, 25%));
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		min-height: 3rem;
+		border: 1px solid var(--theme-line-strong);
+		border-radius: var(--radius-xl);
+		font-weight: 600;
+		cursor: pointer;
 	}
-	.google-login-btn:hover:not(:disabled),
-	.google-login-btn:focus-visible {
-		background: var(--theme-surface-2, hsl(0, 0%, 97%));
-		outline: 2px solid var(--theme-accent-text, hsl(5, 53%, 32%));
+
+	.google-login-btn:hover:not(:disabled) {
+		background: var(--theme-soft);
 	}
-	.forgot-password-link {
-		background: none;
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
+
+	.google-login-btn:disabled {
+		opacity: 0.6;
+		cursor: not-allowed;
 	}
 </style>

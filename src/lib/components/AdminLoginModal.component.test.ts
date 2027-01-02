@@ -47,7 +47,7 @@ describe('AdminLoginModal', () => {
 		// Sign-in mode: no confirm-password field yet.
 		expect(screen.queryByLabelText('Confirm password')).toBeNull();
 
-		await fireEvent.click(screen.getByRole('button', { name: /^Sign up$/i }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Create account$/i }));
 
 		expect(screen.getByLabelText('Username')).toBeVisible();
 		expect(screen.getByLabelText('Confirm password')).toBeVisible();
@@ -55,7 +55,7 @@ describe('AdminLoginModal', () => {
 		expect(screen.getByRole('button', { name: /Create account/i })).toBeVisible();
 
 		// And back again.
-		await fireEvent.click(screen.getByRole('button', { name: /^Sign in$/i }));
+		await fireEvent.click(screen.getByRole('button', { name: 'I have an account' }));
 		expect(screen.queryByLabelText('Confirm password')).toBeNull();
 	});
 });
