@@ -1,41 +1,49 @@
 <script lang="ts">
 	import DesignIcon from '#lib/components/DesignIcon.svelte';
 
+	/** Where a button leads: a page, or something to do here. */
+	type Go = string | (() => void);
 	type Props = {
 		title: string;
 		detail?: string;
 		/** Set when the card or sheet is labelled by this title. */
 		titleId?: string;
-		onback?: () => void;
+		onback?: Go;
 		/** The page this one belongs to, named over the title. */
-		parent?: { label: string; onclick: () => void };
-		onclose?: () => void;
+		parent?: { label: string; go: Go };
+		onclose?: Go;
 	};
 
 	let { title, detail, titleId, onback, parent, onclose }: Props = $props();
 </script>
 
-<header>
-	{#if onback}
-		<button type="button" class="icon" aria-label="Back" onclick={onback}>
-			<DesignIcon name="back" size={24} />
+{#snippet control(go: Go, name: 'back' | 'close', label: string)}
+	{#if typeof go === 'string'}
+		<a class="icon" href={go} aria-label={label}><DesignIcon {name} size={24} /></a>
+	{:else}
+		<button type="button" class="icon" aria-label={label} onclick={go}>
+			<DesignIcon {name} size={24} />
 		</button>
 	{/if}
+{/snippet}
+
+<header data-own-back={Boolean(onback) || undefined}>
+	{#if onback}{@render control(onback, 'back', 'Back')}{/if}
 	<div>
 		{#if parent}
-			<button type="button" class="parent" onclick={parent.onclick}>
-				<DesignIcon name="back" size={16} />
-				{parent.label}
-			</button>
+			{#if typeof parent.go === 'string'}
+				<a class="parent" href={parent.go}><DesignIcon name="back" size={16} />{parent.label}</a>
+			{:else}
+				<button type="button" class="parent" onclick={parent.go}>
+					<DesignIcon name="back" size={16} />
+					{parent.label}
+				</button>
+			{/if}
 		{/if}
 		<h2 id={titleId} class:big={parent}>{title}</h2>
 		{#if detail}<p>{detail}</p>{/if}
 	</div>
-	{#if onclose}
-		<button type="button" class="icon" aria-label="Close" onclick={onclose}>
-			<DesignIcon name="close" size={24} />
-		</button>
-	{/if}
+	{#if onclose}{@render control(onclose, 'close', 'Close')}{/if}
 </header>
 
 <style>
@@ -111,7 +119,7 @@
 		background: var(--theme-soft);
 	}
 
-	button:focus-visible {
+	:is(a, button):focus-visible {
 		outline: 3px solid var(--theme-focus);
 	}
 </style>

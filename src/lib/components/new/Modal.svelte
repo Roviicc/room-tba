@@ -32,6 +32,7 @@
 	import FeedbackPanel from '../modal/FeedbackPanel.svelte';
 	import HotlinesModal from '../modal/HotlinesModal.svelte';
 	import SavedPlacesModal from '../modal/SavedPlacesModal.svelte';
+	import RoomWeekModal from '../modal/RoomWeekModal.svelte';
 	import EntityHistoryModal from '../modal/EntityHistoryModal.svelte';
 
 	// const reducedMotion = new MediaQuery('(prefers-reduced-motion: reduce)');
@@ -166,6 +167,11 @@
 		{:else if modalStore.type === 'hotlines'}
 			<ModalContent className="flex max-w-xl flex-col gap-4 overflow-y-auto p-6"
 				><HotlinesModal /></ModalContent
+			>
+		{:else if modalStore.type === 'schedule-expand'}
+			<ModalContent
+				className="flex min-h-0 max-w-4xl flex-col gap-4 overflow-y-auto p-5"
+				label="Room schedule"><RoomWeekModal /></ModalContent
 			>
 		{:else if modalStore.type === 'entity-history'}
 			<ModalContent className="flex max-w-xl flex-col"><EntityHistoryModal /></ModalContent>

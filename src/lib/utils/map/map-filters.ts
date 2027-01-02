@@ -41,13 +41,13 @@ export const MAP_FILTERS: MapFilter[] = [
 export const MORE_FILTERS: MapFilter[] = [
 	{ id: 'events', label: 'Events', icon: 'event', path: '/map/events' },
 	{ id: 'landmarks', label: 'Landmarks', icon: 'landmark', path: '/map/places?kind=landmarks' },
-	{ id: 'offices', label: 'Offices', icon: 'office', path: '/map/organizations?kind=offices' },
+	{ id: 'offices', label: 'Offices', icon: 'office', path: '/map/units' },
 	{ id: 'services', label: 'Services', icon: 'info', path: '/map/places?kind=services' },
 	{
 		id: 'organizations',
 		label: 'Student orgs',
 		icon: 'organization',
-		path: '/map/organizations?kind=student'
+		path: '/map/organizations'
 	},
 	{ id: 'colleges', label: 'Colleges', icon: 'class', path: '/map/colleges' },
 	{ id: 'divisions', label: 'Divisions', icon: 'class', path: '/map/divisions' },

@@ -11,9 +11,11 @@
 		quiet?: boolean;
 		/** Makes the whole row tappable. */
 		onclick?: () => void;
+		/** Same, for a row that leads to a page. */
+		href?: string;
 	};
 
-	let { title, detail, icon, trailing, quiet = false, onclick }: Props = $props();
+	let { title, detail, icon, trailing, quiet = false, onclick, href }: Props = $props();
 </script>
 
 {#snippet content()}
@@ -26,7 +28,9 @@
 {/snippet}
 
 <li class:quiet>
-	{#if onclick}
+	{#if href}
+		<a class="row" {href}>{@render content()}</a>
+	{:else if onclick}
 		<button type="button" class="row" {onclick}>{@render content()}</button>
 	{:else}
 		<div class="row">{@render content()}</div>
@@ -47,17 +51,20 @@
 		border-bottom: 1px solid var(--theme-line);
 	}
 
-	button {
+	button,
+	a {
 		width: 100%;
 		text-align: left;
 		cursor: pointer;
 	}
 
-	button:hover {
+	button:hover,
+	a:hover {
 		background: var(--theme-soft);
 	}
 
-	button:focus-visible {
+	button:focus-visible,
+	a:focus-visible {
 		outline: 3px solid var(--theme-focus);
 		outline-offset: -3px;
 	}

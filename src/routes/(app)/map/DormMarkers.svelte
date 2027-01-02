@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { dormMatchesKind, type DormKind } from '#lib/constants/content/categories/building.js';
 	import MapEntityPin from '#lib/components/map/MapEntityPin.svelte';
 	import PinGlyph from '#lib/components/map/PinGlyph.svelte';
 	import { getMapDormsData } from '#lib/functions/dorms.remote.js';
@@ -15,6 +17,11 @@
 	const filter = $derived(pinFilter());
 	const dorms = await getMapDormsData();
 
+	/** Narrowed down in the list, so on the map too. */
+	const narrowed = $derived(filter === 'dorm' ? page.url.searchParams.get('type') : null);
+	const shown = $derived(
+		dorms.filter((dorm) => dormMatchesKind(dorm, narrowed as DormKind | null))
+	);
 	function handleMarkerClick(dorm: (typeof dorms)[number]) {
 		return async () => {
 			await goto(resolve(`map/dorms/${dorm.id}`));
@@ -23,7 +30,7 @@
 	}
 </script>
 
-{#each dorms as dorm (`dorm:${dorm.id}`)}
+{#each shown as dorm (`dorm:${dorm.id}`)}
 	{#if hasLocation(dorm) && (!filter || filter === 'dorm')}
 		{#if dorm.lat && dorm.lon}
 			<MapEntityPin

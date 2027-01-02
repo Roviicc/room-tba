@@ -1,8 +1,23 @@
 <script lang="ts">
-	import MapBrowseList from '#lib/components/map/MapBrowseList.svelte';
+	import InfoPanel from '#lib/components/new/InfoPanel.svelte';
+	import SpotList from '#lib/components/place/SpotList.svelte';
 	import type { PageData } from './$types';
 
 	const { data }: { data: PageData } = $props();
+	const items = $derived(
+		data.items.map((item) => ({
+			href: item.href,
+			name: item.label,
+			detail: item.description ?? null,
+			icon: 'class'
+		}))
+	);
 </script>
 
-<MapBrowseList heading="Rooms" entries={data.items} />
+<InfoPanel>
+	<SpotList
+		title="Rooms"
+		detail={`${items.length} ${items.length === 1 ? 'room' : 'rooms'}`}
+		{items}
+	/>
+</InfoPanel>

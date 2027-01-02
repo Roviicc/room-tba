@@ -353,7 +353,10 @@
 
 	.bottom-sheet__body {
 		--sheet-pad: 1rem;
+		display: flex;
 		flex: 1 1 auto;
+		flex-direction: column;
+		gap: 0.75rem;
 		min-height: 0;
 		overflow-x: clip;
 		overflow-y: auto;
@@ -386,9 +389,14 @@
 		}
 	}
 
+	.bottom-sheet__body > :global(*) {
+		flex-shrink: 0;
+	}
+
 	@media (min-width: 64rem) {
 		.bottom-sheet__body {
 			--sheet-pad: 1.25rem;
+			gap: 0.875rem;
 			padding-block: 1.25rem;
 		}
 	}
@@ -519,7 +527,9 @@
 			padding: 0;
 		}
 
-		.full .bottom-sheet:has(:global(.place-sheet-header)) .bottom-sheet__body {
+		.full
+			.bottom-sheet:has(:global(.place-sheet-header), :global([data-own-back]))
+			.bottom-sheet__body {
 			padding-top: calc(env(safe-area-inset-top, 0px) + 1rem);
 		}
 
@@ -527,7 +537,8 @@
 			padding-left: 2.25rem;
 		}
 
-		.bottom-sheet:has(:global(.place-sheet-header .parent)) .bottom-sheet__bar {
+		.bottom-sheet:has(:global(.place-sheet-header .parent), :global([data-own-back]))
+			.bottom-sheet__bar {
 			display: none;
 		}
 

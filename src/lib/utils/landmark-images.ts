@@ -22,6 +22,10 @@ export type CommonsImage = {
 export type LandmarkImagesEntry = {
 	/** Street View facade headings: center on the building, one to each side. */
 	streetViewHeadings?: number[];
+	/** The panorama those headings were computed from. */
+	streetViewPanoId?: string;
+	/** Set when somebody uploaded the pano to Google: their credit line. */
+	streetViewCopyright?: string;
 	commons?: CommonsImage[];
 };
 
@@ -52,7 +56,11 @@ export type LandmarkImage = {
 
 const LANDMARK_IMAGES = manifest as LandmarkImagesManifest;
 
-export type BuildingImagesInput = {
+export type LandmarkKind = 'building' | 'dorm' | 'place' | 'organization';
+
+export type LandmarkImagesInput = {
+	/** Manifest key prefix. Defaults to "building". */
+	kind?: LandmarkKind;
 	name: string;
 	photos?: EntityPhoto[];
 	/** Legacy single-photo field used by older cached rows. */
@@ -72,9 +80,11 @@ export type BuildingImagesInput = {
  * Street View facade angles, then Commons photos. Capped at
  * MAX_IMAGES_PER_LANDMARK; empty when no source has anything.
  */
-export function buildingLandmarkImages(input: BuildingImagesInput): LandmarkImage[] {
-	const { name, photos, imageUrl, lat, lon, panoId, googleKey, captured } = input;
-	const entry = LANDMARK_IMAGES[`building:${name}`];
+export function landmarkImages(input: LandmarkImagesInput): LandmarkImage[] {
+	const { kind = 'building', name, photos, imageUrl, lat, lon, googleKey, captured } = input;
+	const entry = LANDMARK_IMAGES[`${kind}:${name}`];
+	// A pinned pano is itself proof of coverage.
+	const panoId = entry?.streetViewPanoId ?? input.panoId;
 	const images: LandmarkImage[] = [];
 
 	const contributorPhotos =
@@ -115,10 +125,13 @@ export function buildingLandmarkImages(input: BuildingImagesInput): LandmarkImag
 					// radius to reach buildings set back from the road.
 					fov: 90,
 					radius: 100,
-					heading
+					heading,
+					pano: entry?.streetViewPanoId
 				}),
 				alt: `Street View of ${name}`,
-				credit: STREET_VIEW_ATTRIBUTION,
+				credit: entry?.streetViewCopyright
+					? `Street View image ${entry.streetViewCopyright}`
+					: STREET_VIEW_ATTRIBUTION,
 				source: 'street-view'
 			});
 		}
@@ -135,4 +148,16 @@ export function buildingLandmarkImages(input: BuildingImagesInput): LandmarkImag
 	}
 
 	return images.slice(0, MAX_IMAGES_PER_LANDMARK);
+}
+
+/**
+ * A photo for a small card or list row: a contributor's or a Commons one.
+ * Never Street View, whose every image is a billed request.
+ */
+export function freePhoto(
+	kind: LandmarkKind,
+	name: string,
+	imageUrl?: string | null
+): string | null {
+	return imageUrl || LANDMARK_IMAGES[`${kind}:${name}`]?.commons?.[0]?.url || null;
 }

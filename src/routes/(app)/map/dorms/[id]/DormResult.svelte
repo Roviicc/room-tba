@@ -1,931 +1,234 @@
 <script lang="ts">
-	import ResultActions from '#lib/components/new/ResultActions.svelte';
-	import SuggestEditButton from '#lib/components/new/SuggestEditButton.svelte';
-	import Users from '@lucide/svelte/icons/users';
-	import Building2 from '@lucide/svelte/icons/building-2';
+	import DesignIcon from '#lib/components/DesignIcon.svelte';
 	import EntityStreetAddress from '#lib/components/entity/EntityStreetAddress.svelte';
-	import BadgeCheck from '@lucide/svelte/icons/badge-check';
-	import KeyRound from '@lucide/svelte/icons/key-round';
-	import CircleDollarSign from '@lucide/svelte/icons/circle-dollar-sign';
-	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import type { DormData } from '#lib/utils/types.js';
-	import { normalizeEntityPhotos, type EntityPhoto } from '#lib/utils/entity/entity-photos.js';
-	import {
-		getStoredProposalForEntity,
-		mergeEntityRecord,
-		persistEntityChange
-	} from '#lib/utils/proposals/client.js';
-	import { handlePersistEntityResult } from '#lib/utils/editor/handle-persist-result.js';
-	import MergeEntityPrompt from '#lib/components/editor/MergeEntityPrompt.svelte';
-	import {
-		clearEntityContributorDraft,
-		readEntityContributorDraft,
-		scheduleEntityContributorDraftSave
-	} from '#lib/utils/contributor-drafts.js';
-	// import DormEditorPanel from '#lib/components/entity/DormEditorPanel.svelte';
-	// import EntityEditorToggle from '#lib/components/editor/EntityEditorToggle.svelte';
-	import EntityPhotoGallery from '#lib/components/entity/EntityPhotoGallery.svelte';
-	import EntityLastUpdated from '#lib/components/new/EntityLastUpdated.svelte';
-	import EntityExternalLink from '#lib/components/entity/EntityExternalLink.svelte';
-	import {
-		getKuboDormCta,
-		kuboDormDirectory,
-		loadKuboDormDirectory
-	} from '#lib/utils/integrations/kubo/kubo-dorms.js';
-	type DormEditableField =
-		| 'dormName'
-		| 'shortName'
-		| 'description'
-		| 'gender'
-		| 'isUpManaged'
-		| 'capacity'
-		| 'priceRange'
-		| 'managingOffice'
-		| 'contactEmail'
-		| 'contactPhone'
-		| 'amenities'
-		| 'facebookLink'
-		| 'osmLink'
-		| 'photos';
+	import Nearby from '#lib/components/place/Nearby.svelte';
+	import PlaceFooter from '#lib/components/place/PlaceFooter.svelte';
+	import PlaceHeader from '#lib/components/place/PlaceHeader.svelte';
+	import PlacePhotos from '#lib/components/place/PlacePhotos.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Row from '#lib/components/ui/Row.svelte';
+	import { CAMPUS_CURFEW } from '#lib/constants/content/campus-curfew.js';
+	import type { getDormById } from '#lib/functions/dorms.remote.js';
+	import { getKuboDormCta, kuboDormDirectory } from '#lib/utils/integrations/kubo/kubo-dorms.js';
+	import { expandCampusAbbreviations } from '#lib/utils/place-facts.js';
 
-	type DormPatchResponse = {
-		success?: boolean;
-		dorm?: DormData;
-		latest?: DormData | null;
-		error?: string;
+	const { dorm }: { dorm: Awaited<ReturnType<typeof getDormById>> } = $props();
+
+	const GENDERS: Record<string, string> = {
+		male: 'Men only',
+		female: 'Women only',
+		coed: 'Co-ed'
 	};
-
-	interface Props {
-		dorm: DormData;
-	}
-
-	// const appData = getAppData();
-	// const appActions = getAppActions();
-	// const { dorms } = $derived(appData());
-
-	// const dorm = $derived(dorms?.find((d) => d.dormName === searchInfo.queryValue));
-
-	let editing = $state(false);
-	let draftDormId = $state<number | null>(null);
-	let draftVersion = $state<number | null>(null);
-	let nameDraft = $state('');
-	let shortNameDraft = $state('');
-	let descriptionDraft = $state('');
-	let genderDraft = $state('');
-	let isUpManagedDraft = $state(true);
-	let capacityDraft = $state('');
-	let priceRangeDraft = $state('');
-	let managingOfficeDraft = $state('');
-	let contactEmailDraft = $state('');
-	let contactPhoneDraft = $state('');
-	let amenitiesDraft = $state('');
-	let facebookLinkDraft = $state('');
-	let osmLinkDraft = $state('');
-	let photosDraft = $state<EntityPhoto[]>([]);
-	let savingField = $state<DormEditableField | null>(null);
-	let savedField = $state<DormEditableField | null>(null);
-	let fieldError = $state<string | null>(null);
-	let submitterNameDraft = $state('');
-	let proposalStatus = $state<string | null>(null);
-	let activeProposalId = $state<number | null>(null);
-	let mergePrompt = $state<{
-		candidate: DormData;
-		attemptedName: string;
-		sourceVersion: number;
-	} | null>(null);
-	let mergingEntity = $state(false);
-	// const canPublish = $derived(adminAuthStore.canPublish);
-	// const dormShareUrl = $derived(dorm ? getDormShareUrl(dorm) : '');
-	// const kuboDormCta = $derived(
-	// 	dorm ? getKuboDormCta($kuboDormDirectory, dorm.id, dorm.dormName) : null
-	// );
-
-	// $effect(() => {
-	// 	if (dorm) void loadKuboDormDirectory();
-	// });
-
-	// const fieldLabels: Record<DormEditableField, string> = {
-	// 	dormName: 'Dorm name',
-	// 	shortName: 'Short name',
-	// 	description: 'Description',
-	// 	gender: 'Gender policy',
-	// 	isUpManaged: 'UP-managed status',
-	// 	capacity: 'Capacity',
-	// 	priceRange: 'Price range',
-	// 	managingOffice: 'Managing office',
-	// 	contactEmail: 'Contact email',
-	// 	contactPhone: 'Contact phones',
-	// 	amenities: 'Amenities',
-	// 	facebookLink: 'Facebook link',
-	// 	osmLink: 'OpenStreetMap link',
-	// 	photos: 'Dorm photos'
-	// };
-
-	// const amenities = $derived(dorm?.amenities ?? []);
-	// const contactPhones = $derived(dorm?.contactPhone ?? []);
-	// const showDormDetails = $derived(
-	// 	Boolean(
-	// 		dorm &&
-	// 		(dorm.managingOffice ||
-	// 			dorm.contactEmail ||
-	// 			contactPhones.length > 0 ||
-	// 			amenities.length > 0 ||
-	// 			dorm.isUpManaged ||
-	// 			dorm.facebookLink ||
-	// 			kuboDormCta ||
-	// 			(!dorm.isUpManaged && dorm.priceRange))
-	// 	)
-	// );
-
-	// // A missing gender is not a co-ed policy, it is an unknown one. The old
-	// // fallback claimed "Co-ed" for anything that was not male or female, so a
-	// // dorm nobody had recorded a policy for advertised one it might not have.
-	// const genderLabel = $derived(
-	// 	dorm?.gender === 'male'
-	// 		? 'Male-exclusive'
-	// 		: dorm?.gender === 'female'
-	// 			? 'Female-exclusive'
-	// 			: dorm?.gender === 'coed'
-	// 				? 'Co-ed'
-	// 				: null
-	// );
-
-	// const genderColor = $derived(
-	// 	dorm?.gender === 'male'
-	// 		? 'hsl(210, 65%, 50%)'
-	// 		: dorm?.gender === 'female'
-	// 			? 'hsl(330, 65%, 50%)'
-	// 			: 'hsl(150, 55%, 40%)'
-	// );
-
-	// /** Only show shortName when it's a real abbreviation, not just the first word */
-
-	// function linesToList(text: string) {
-	// 	return text
-	// 		.split('\n')
-	// 		.map((line) => line.trim())
-	// 		.filter(Boolean);
-	// }
-
-	// function listToLines(items: string[] | null | undefined) {
-	// 	return (items ?? []).join('\n');
-	// }
-
-	// function arraysEqual(a: string[], b: string[]) {
-	// 	if (a.length !== b.length) return false;
-	// 	return a.every((value, index) => value === b[index]);
-	// }
-
-	// $effect(() => {
-	// 	const current = dorm;
-	// 	if (!current) return;
-	// 	if (draftDormId === current.id && draftVersion === current.version) {
-	// 		return;
-	// 	}
-
-	// 	draftDormId = current.id;
-	// 	draftVersion = current.version;
-	// 	nameDraft = current.dormName;
-	// 	shortNameDraft = current.shortName ?? '';
-	// 	descriptionDraft = current.description ?? '';
-	// 	// Null policy binds to the select's "Not recorded" option, which is "".
-	// 	genderDraft = current.gender ?? '';
-	// 	isUpManagedDraft = current.isUpManaged ?? true;
-	// 	capacityDraft =
-	// 		current.capacity === null || current.capacity === undefined ? '' : String(current.capacity);
-	// 	priceRangeDraft = current.priceRange ?? '';
-	// 	managingOfficeDraft = current.managingOffice ?? '';
-	// 	contactEmailDraft = current.contactEmail ?? '';
-	// 	contactPhoneDraft = listToLines(current.contactPhone);
-	// 	amenitiesDraft = listToLines(current.amenities);
-	// 	facebookLinkDraft = current.facebookLink ?? '';
-	// 	osmLinkDraft = current.osmLink ?? '';
-	// 	photosDraft = normalizeEntityPhotos(
-	// 		current.photos?.length ? current.photos : current.imageUrl ? [current.imageUrl] : []
-	// 	);
-	// 	savedField = null;
-	// 	fieldError = null;
-	// 	mergePrompt = null;
-	// 	proposalStatus = null;
-	// 	const stored = getStoredProposalForEntity('dorm', current.id);
-	// 	activeProposalId = stored?.id ?? null;
-	// 	if (stored) proposalStatus = stored.status;
-
-	// 	if (!canPublish) {
-	// 		const saved = readEntityContributorDraft('dorm', current.id);
-	// 		if (saved) {
-	// 			// if (saved.editing) editing = true;
-	// 			const { fields } = saved;
-	// 			if (typeof fields.nameDraft === 'string') nameDraft = fields.nameDraft;
-	// 			if (typeof fields.shortNameDraft === 'string') {
-	// 				shortNameDraft = fields.shortNameDraft;
-	// 			}
-	// 			if (typeof fields.descriptionDraft === 'string') {
-	// 				descriptionDraft = fields.descriptionDraft;
-	// 			}
-	// 			if (typeof fields.genderDraft === 'string') {
-	// 				genderDraft = fields.genderDraft;
-	// 			}
-	// 			if (typeof fields.isUpManagedDraft === 'boolean') {
-	// 				isUpManagedDraft = fields.isUpManagedDraft;
-	// 			}
-	// 			if (typeof fields.capacityDraft === 'string') {
-	// 				capacityDraft = fields.capacityDraft;
-	// 			}
-	// 			if (typeof fields.priceRangeDraft === 'string') {
-	// 				priceRangeDraft = fields.priceRangeDraft;
-	// 			}
-	// 			if (typeof fields.managingOfficeDraft === 'string') {
-	// 				managingOfficeDraft = fields.managingOfficeDraft;
-	// 			}
-	// 			if (typeof fields.contactEmailDraft === 'string') {
-	// 				contactEmailDraft = fields.contactEmailDraft;
-	// 			}
-	// 			if (typeof fields.contactPhoneDraft === 'string') {
-	// 				contactPhoneDraft = fields.contactPhoneDraft;
-	// 			}
-	// 			if (typeof fields.amenitiesDraft === 'string') {
-	// 				amenitiesDraft = fields.amenitiesDraft;
-	// 			}
-	// 			if (typeof fields.facebookLinkDraft === 'string') {
-	// 				facebookLinkDraft = fields.facebookLinkDraft;
-	// 			}
-	// 			if (typeof fields.osmLinkDraft === 'string') {
-	// 				osmLinkDraft = fields.osmLinkDraft;
-	// 			}
-	// 		}
-	// 	}
-	// });
-
-	// $effect(() => {
-	// 	if (canPublish || !editing || !dorm) return;
-	// 	scheduleEntityContributorDraftSave('dorm', dorm.id, () => ({
-	// 		editing: true,
-	// 		fields: {
-	// 			nameDraft,
-	// 			shortNameDraft,
-	// 			descriptionDraft,
-	// 			genderDraft,
-	// 			isUpManagedDraft,
-	// 			capacityDraft,
-	// 			priceRangeDraft,
-	// 			managingOfficeDraft,
-	// 			contactEmailDraft,
-	// 			contactPhoneDraft,
-	// 			amenitiesDraft,
-	// 			facebookLinkDraft,
-	// 			osmLinkDraft
-	// 		}
-	// 	}));
-	// });
-
-	// function enablePinProposal() {
-	// 	const current = dorm;
-	// 	if (!current?.lat || !current.lon) return;
-	// 	mapProposalStore.enable(
-	// 		{
-	// 			type: 'dorm',
-	// 			id: current.id,
-	// 			label: current.dormName,
-	// 			version: current.version
-	// 		},
-	// 		submitterNameDraft,
-	// 		activeProposalId
-	// 	);
-	// 	toastStore.show(`Drag the ${current.dormName} pin on the map, then release to submit.`, 'info');
-	// }
-
-	// function fieldLabel(field: DormEditableField) {
-	// 	return fieldLabels[field];
-	// }
-
-	// function syncDormFromServer(updated: DormData) {
-	// 	appActions.upsertDorm(updated);
-	// 	searchInfo.hydrateQuery({
-	// 		type: 'result',
-	// 		category: 'dorm',
-	// 		value: updated.dormName
-	// 	});
-	// }
-
-	// function fieldIsUnchanged(field: DormEditableField, current: DormData) {
-	// 	switch (field) {
-	// 		case 'dormName':
-	// 			return nameDraft.trim() === current.dormName;
-	// 		case 'shortName':
-	// 			return shortNameDraft.trim() === (current.shortName ?? '');
-	// 		case 'description':
-	// 			return descriptionDraft.trim() === (current.description ?? '');
-	// 		case 'gender':
-	// 			// Both spellings of "not recorded" are the same value to the user, so
-	// 			// an untouched null must not read as an edit.
-	// 			return genderDraft === (current.gender ?? '');
-	// 		case 'isUpManaged':
-	// 			return isUpManagedDraft === (current.isUpManaged ?? true);
-	// 		case 'capacity': {
-	// 			const parsed = capacityDraft.trim() === '' ? null : Number(capacityDraft);
-	// 			return parsed === current.capacity;
-	// 		}
-	// 		case 'priceRange':
-	// 			return priceRangeDraft.trim() === (current.priceRange ?? '');
-	// 		case 'managingOffice':
-	// 			return managingOfficeDraft.trim() === (current.managingOffice ?? '');
-	// 		case 'contactEmail':
-	// 			return contactEmailDraft.trim() === (current.contactEmail ?? '');
-	// 		case 'contactPhone':
-	// 			return arraysEqual(linesToList(contactPhoneDraft), current.contactPhone ?? []);
-	// 		case 'amenities':
-	// 			return arraysEqual(linesToList(amenitiesDraft), current.amenities ?? []);
-	// 		case 'facebookLink':
-	// 		case 'osmLink':
-	// 			return osmLinkDraft.trim() === (current.osmLink ?? '');
-	// 		case 'photos':
-	// 			return arraysEqual(
-	// 				photosDraft.map((photo) => photo.url),
-	// 				normalizeEntityPhotos(
-	// 					current.photos?.length ? current.photos : current.imageUrl ? [current.imageUrl] : []
-	// 				).map((photo) => photo.url)
-	// 			);
-	// 	}
-	// }
-
-	// async function saveField(field: DormEditableField) {
-	// 	const current = dorm;
-	// 	if (!current) return;
-
-	// 	const body: {
-	// 		version: number;
-	// 		dormName?: string;
-	// 		shortName?: string | null;
-	// 		description?: string | null;
-	// 		gender?: string;
-	// 		isUpManaged?: boolean;
-	// 		capacity?: number | null;
-	// 		priceRange?: string | null;
-	// 		managingOffice?: string | null;
-	// 		contactEmail?: string | null;
-	// 		contactPhone?: string[];
-	// 		amenities?: string[];
-	// 		facebookLink?: string | null;
-	// 		osmLink?: string | null;
-	// 		photoUrls?: string[];
-	// 	} = { version: current.version };
-
-	// 	if (field === 'dormName') {
-	// 		const trimmedName = nameDraft.trim();
-	// 		if (trimmedName.length === 0) {
-	// 			fieldError = `${current.dormName} name cannot be empty.`;
-	// 			return;
-	// 		}
-	// 		body.dormName = trimmedName;
-	// 	} else if (field === 'shortName') {
-	// 		body.shortName = shortNameDraft.trim() || null;
-	// 	} else if (field === 'description') {
-	// 		body.description = descriptionDraft.trim() || null;
-	// 	} else if (field === 'gender') {
-	// 		body.gender = genderDraft;
-	// 	} else if (field === 'isUpManaged') {
-	// 		body.isUpManaged = isUpManagedDraft;
-	// 	} else if (field === 'capacity') {
-	// 		if (capacityDraft.trim() === '') {
-	// 			body.capacity = null;
-	// 		} else {
-	// 			const parsed = Number(capacityDraft);
-	// 			if (!Number.isFinite(parsed) || parsed < 0) {
-	// 				fieldError = `${current.dormName} capacity must be a non-negative number.`;
-	// 				return;
-	// 			}
-	// 			body.capacity = parsed;
-	// 		}
-	// 	} else if (field === 'priceRange') {
-	// 		body.priceRange = priceRangeDraft.trim() || null;
-	// 	} else if (field === 'managingOffice') {
-	// 		body.managingOffice = managingOfficeDraft.trim() || null;
-	// 	} else if (field === 'contactEmail') {
-	// 		body.contactEmail = contactEmailDraft.trim() || null;
-	// 	} else if (field === 'contactPhone') {
-	// 		body.contactPhone = linesToList(contactPhoneDraft);
-	// 	} else if (field === 'amenities') {
-	// 		body.amenities = linesToList(amenitiesDraft);
-	// 	} else if (field === 'facebookLink') {
-	// 		body.facebookLink = facebookLinkDraft.trim() || null;
-	// 	} else if (field === 'osmLink') {
-	// 		body.osmLink = osmLinkDraft.trim() || null;
-	// 	} else if (field === 'photos') {
-	// 		body.photoUrls = photosDraft.map((photo) => photo.url);
-	// 	}
-
-	// 	savingField = field;
-	// 	savedField = null;
-	// 	fieldError = null;
-
-	// 	try {
-	// 		const { version, ...patch } = body;
-	// 		const result = await persistEntityChange({
-	// 			entityType: 'dorm',
-	// 			entityId: current.id,
-	// 			baseVersion: current.version,
-	// 			patch,
-	// 			entityLabel: current.dormName,
-	// 			canPublish,
-	// 			submitterName: adminAuthStore.displayName ?? adminAuthStore.username ?? submitterNameDraft,
-	// 			proposalId: activeProposalId
-	// 		});
-
-	// 		const outcome = handlePersistEntityResult<DormData>(result, {
-	// 			syncFromServer: syncDormFromServer,
-	// 			fallbackError: `${current.dormName} ${fieldLabel(field)} could not be saved.`
-	// 		});
-
-	// 		if (outcome.error) {
-	// 			if (outcome.mergeCandidate && field === 'dormName') {
-	// 				mergePrompt = {
-	// 					candidate: outcome.mergeCandidate as DormData,
-	// 					attemptedName: body.dormName ?? nameDraft.trim(),
-	// 					sourceVersion: current.version
-	// 				};
-	// 				fieldError = null;
-	// 				return;
-	// 			}
-	// 			fieldError = outcome.error;
-	// 			return;
-	// 		}
-
-	// 		if (outcome.proposal) {
-	// 			activeProposalId = outcome.proposal.id;
-	// 			proposalStatus = outcome.proposal.status;
-	// 			clearEntityContributorDraft('dorm', current.id);
-	// 			toastStore.show(`Suggestion for ${current.dormName} submitted for review.`, 'success');
-	// 		}
-	// 		savedField = field;
-	// 		setTimeout(() => {
-	// 			if (savedField === field) savedField = null;
-	// 		}, 1800);
-	// 	} catch (error) {
-	// 		const reason = error instanceof Error ? error.message : 'Network error';
-	// 		fieldError = `${current.dormName} ${fieldLabel(field)} failed to save: ${reason}`;
-	// 	} finally {
-	// 		savingField = null;
-	// 	}
-	// }
-
-	// function dismissMergePrompt() {
-	// 	mergePrompt = null;
-	// 	const current = dorm;
-	// 	if (current) nameDraft = current.dormName;
-	// }
-
-	// async function confirmDormMerge() {
-	// 	const current = dorm;
-	// 	if (!current || !mergePrompt) return;
-
-	// 	mergingEntity = true;
-	// 	fieldError = null;
-
-	// 	try {
-	// 		const result = await mergeEntityRecord({
-	// 			entityType: 'dorm',
-	// 			sourceId: current.id,
-	// 			targetId: mergePrompt.candidate.id,
-	// 			sourceVersion: mergePrompt.sourceVersion,
-	// 			preferredName: mergePrompt.attemptedName
-	// 		});
-
-	// 		if (!result.ok) {
-	// 			if (result.latest) syncDormFromServer(result.latest as DormData);
-	// 			fieldError =
-	// 				result.error ??
-	// 				`${current.dormName} could not be merged into ${mergePrompt.candidate.dormName}.`;
-	// 			return;
-	// 		}
-
-	// 		if (result.entity) {
-	// 			syncDormFromServer(result.entity as DormData);
-	// 			toastStore.show(
-	// 				`Merged ${current.dormName} into ${mergePrompt.candidate.dormName}.`,
-	// 				'success'
-	// 			);
-	// 		}
-	// 		mergePrompt = null;
-	// 		editing = false;
-	// 	} catch (error) {
-	// 		const reason = error instanceof Error ? error.message : 'Network error';
-	// 		fieldError = `Merge failed: ${reason}`;
-	// 	} finally {
-	// 		mergingEntity = false;
-	// 	}
-	// }
-
-	// const ALL_DORM_FIELDS: DormEditableField[] = [
-	// 	'dormName',
-	// 	'shortName',
-	// 	'description',
-	// 	'gender',
-	// 	'isUpManaged',
-	// 	'capacity',
-	// 	'priceRange',
-	// 	'managingOffice',
-	// 	'contactEmail',
-	// 	'contactPhone',
-	// 	'amenities',
-	// 	'facebookLink',
-	// 	'osmLink',
-	// 	'photos'
-	// ];
-
-	// const allFieldsUnchanged = $derived.by(() => {
-	// 	const current = dorm;
-	// 	if (!current) return true;
-	// 	return ALL_DORM_FIELDS.every((field) => fieldIsUnchanged(field, current));
-	// });
-
-	// async function submitAllChanges() {
-	// 	const current = dorm;
-	// 	if (!current || allFieldsUnchanged) return;
-
-	// 	const patch: Record<string, unknown> = {};
-
-	// 	if (!fieldIsUnchanged('dormName', current)) {
-	// 		const trimmedName = nameDraft.trim();
-	// 		if (trimmedName.length === 0) {
-	// 			fieldError = `${current.dormName} name cannot be empty.`;
-	// 			return;
-	// 		}
-	// 		patch.dormName = trimmedName;
-	// 	}
-	// 	if (!fieldIsUnchanged('shortName', current)) patch.shortName = shortNameDraft.trim() || null;
-	// 	if (!fieldIsUnchanged('description', current))
-	// 		patch.description = descriptionDraft.trim() || null;
-	// 	if (!fieldIsUnchanged('gender', current)) patch.gender = genderDraft;
-	// 	if (!fieldIsUnchanged('isUpManaged', current)) patch.isUpManaged = isUpManagedDraft;
-	// 	if (!fieldIsUnchanged('capacity', current)) {
-	// 		patch.capacity = capacityDraft.trim() === '' ? null : Number(capacityDraft);
-	// 	}
-	// 	if (!fieldIsUnchanged('priceRange', current)) patch.priceRange = priceRangeDraft.trim() || null;
-	// 	if (!fieldIsUnchanged('managingOffice', current))
-	// 		patch.managingOffice = managingOfficeDraft.trim() || null;
-	// 	if (!fieldIsUnchanged('contactEmail', current))
-	// 		patch.contactEmail = contactEmailDraft.trim() || null;
-	// 	if (!fieldIsUnchanged('contactPhone', current))
-	// 		patch.contactPhone = linesToList(contactPhoneDraft);
-	// 	if (!fieldIsUnchanged('amenities', current)) patch.amenities = linesToList(amenitiesDraft);
-	// 	if (!fieldIsUnchanged('facebookLink', current))
-	// 		patch.facebookLink = facebookLinkDraft.trim() || null;
-	// 	if (!fieldIsUnchanged('osmLink', current)) patch.osmLink = osmLinkDraft.trim() || null;
-	// 	if (!fieldIsUnchanged('photos', current))
-	// 		patch.photoUrls = photosDraft.map((photo) => photo.url);
-
-	// 	savingField = 'dormName' as DormEditableField;
-	// 	savedField = null;
-	// 	fieldError = null;
-
-	// 	try {
-	// 		const result = await persistEntityChange({
-	// 			entityType: 'dorm',
-	// 			entityId: current.id,
-	// 			baseVersion: current.version,
-	// 			patch,
-	// 			entityLabel: current.dormName,
-	// 			canPublish,
-	// 			submitterName: adminAuthStore.displayName ?? adminAuthStore.username ?? submitterNameDraft,
-	// 			proposalId: activeProposalId
-	// 		});
-
-	// 		const outcome = handlePersistEntityResult<DormData>(result, {
-	// 			syncFromServer: syncDormFromServer,
-	// 			fallbackError: `${current.dormName} could not be saved.`
-	// 		});
-
-	// 		if (outcome.error) {
-	// 			fieldError = outcome.error;
-	// 			return;
-	// 		}
-
-	// 		if (outcome.proposal) {
-	// 			activeProposalId = outcome.proposal.id;
-	// 			proposalStatus = outcome.proposal.status;
-	// 			clearEntityContributorDraft('dorm', current.id);
-	// 			toastStore.show(`Suggestion for ${current.dormName} submitted for review.`, 'success');
-	// 		}
-	// 		savedField = 'dormName' as DormEditableField;
-	// 		setTimeout(() => {
-	// 			if (savedField === 'dormName') savedField = null;
-	// 		}, 1800);
-	// 	} catch (error) {
-	// 		const reason = error instanceof Error ? error.message : 'Network error';
-	// 		fieldError = `${current.dormName} failed to save: ${reason}`;
-	// 	} finally {
-	// 		savingField = null;
-	// 	}
-	// }
-	const { dorm }: Props = $props();
-
-	const showShortName = $derived.by(() => {
-		if (!dorm.shortName) return false;
-		const first = dorm.dormName.split(/\s+/)[0].toLowerCase();
-		return dorm.shortName.toLowerCase() !== first;
-	});
-	const genderLabel = $derived(
-		dorm?.gender === 'male'
-			? 'Male-exclusive'
-			: dorm?.gender === 'female'
-				? 'Female-exclusive'
-				: dorm?.gender === 'coed'
-					? 'Co-ed'
-					: null
+	const showShortName = $derived(
+		dorm.shortName && dorm.shortName.toLowerCase() !== dorm.dormName.split(/\s+/)[0].toLowerCase()
 	);
-
-	const kuboDormCta = $derived(
-		dorm ? getKuboDormCta($kuboDormDirectory, dorm.id, dorm.dormName) : null
+	const facts = $derived(
+		[
+			GENDERS[dorm.gender ?? ''],
+			dorm.capacity ? `${dorm.capacity} beds` : null,
+			// "~P1,250/night solo, inquire for monthly" keeps its first clause.
+			dorm.priceRange?.split(' — ')[0]?.trim() || null
+		]
+			.filter(Boolean)
+			.join(', ') || null
 	);
-
-	const genderColor = $derived(
-		dorm?.gender === 'male'
-			? 'hsl(210, 65%, 50%)'
-			: dorm?.gender === 'female'
-				? 'hsl(330, 65%, 50%)'
-				: 'hsl(150, 55%, 40%)'
+	const kubo = $derived(getKuboDormCta($kuboDormDirectory, dorm.id, dorm.dormName));
+	const amenities = $derived(dorm.amenities ?? []);
+	const contactPhones = $derived(dorm.contactPhone ?? []);
+	const hasContacts = $derived(
+		Boolean(
+			dorm.managingOffice ||
+			dorm.contactEmail ||
+			contactPhones.length > 0 ||
+			amenities.length > 0 ||
+			dorm.isUpManaged ||
+			dorm.facebookLink ||
+			dorm.priceRange
+		)
 	);
 </script>
 
-<div class="flex flex-col gap-3 p-6">
-	{#if dorm}
-		<header class="flex flex-col gap-2">
-			<div class="entity-header__title-row">
-				<h2 class="text-2xl font-semibold">
-					{dorm.dormName}
-					{#if showShortName}
-						<span class="entity-header__abbrev">{dorm.shortName}</span>
-					{/if}
-				</h2>
-			</div>
-
-			<div class="flex flex-wrap gap-2">
-				{#if dorm.isUpManaged}
-					<span
-						class="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700"
-					>
-						<BadgeCheck size={12} />
-						UP-managed
-					</span>
-				{:else}
-					<span
-						class="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700"
-					>
-						<KeyRound size={12} />
-						Private
-					</span>
-				{/if}
-				{#if genderLabel}
-					<span
-						class="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700"
-						style:color={genderColor}
-					>
-						<Users size={12} />
-						{genderLabel}
-					</span>
-				{/if}
-				{#if dorm.capacity}
-					<span
-						class="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700"
-					>
-						<Building2 size={12} />
-						{dorm.capacity} beds
-					</span>
-				{/if}
-				{#if dorm.priceRange}
-					<span
-						class="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700"
-					>
-						<CircleDollarSign size={12} aria-hidden="true" />
-						{dorm.priceRange}
-					</span>
-				{/if}
-			</div>
-		</header>
-		<ResultActions data={dorm} name={dorm.dormName} />
-		<SuggestEditButton
-			data={{
-				id: dorm.id,
-				version: dorm.version,
-				dormName: dorm.dormName,
-				description: dorm.description ?? ''
-			}}
-		/>
-		{#if kuboDormCta}
-			<EntityExternalLink
-				href={kuboDormCta.href}
-				label={kuboDormCta.label}
-				ariaLabel={kuboDormCta.ariaLabel}
-				class="entity-footer__link--button entity-footer__link--kubo"
-				iconSrc="/kubo-logo.png"
-			/>
+<PlaceHeader
+	title={dorm.dormName}
+	suffix={showShortName ? dorm.shortName : null}
+	label={dorm.isUpManaged ? 'UP dorm' : 'Private dorm'}
+	{facts}
+	at={dorm}
+	to={`dorm:${dorm.id}`}
+>
+	{#snippet pills()}
+		{#if kubo}
+			<a href={kubo.href} target="_blank" rel="noopener noreferrer" aria-label={kubo.ariaLabel}>
+				<img src="/kubo-logo.png" alt="" width="18" height="18" />{kubo.label}
+			</a>
 		{/if}
-		<!-- <EntityEditorToggle
-					expanded={editing}
-					{canPublish}
-					publishOpenLabel="Edit dorm"
-					closeLabel={canPublish ? 'Close editor' : 'Close'}
-					variant="toolbar"
-					onclick={() => (editing = !editing)}
-				/> -->
+	{/snippet}
+</PlaceHeader>
 
-		{#if !editing}
-			<div class="flex flex-col gap-2 text-sm text-neutral-700">
-				{#if dorm.lat && dorm.lon}
-					<EntityStreetAddress lat={dorm.lat} lon={dorm.lon} />
-				{/if}
-				{#if dorm.description}
-					<p class="text-sm text-neutral-800">{dorm.description}</p>
-				{/if}
-				<EntityLastUpdated
-					updatedAt={dorm.updatedAt}
-					entityType="dorm"
-					entityId={dorm.id}
-					entityName={dorm.dormName}
-				/>
-			</div>
-		{/if}
-
-		{#if !editing}
-			<EntityPhotoGallery name={dorm.dormName} photos={dorm.photos} imageUrl={dorm.imageUrl} />
-		{/if}
-
-		<!-- {#if editing}
-			<section
-				class="entity-editor"
-				aria-label={canPublish ? 'Edit dorm details' : 'Suggest dorm edits'}
-			>
-				<DormEditorPanel
-					{dorm}
-					{canPublish}
-					{savingField}
-					{savedField}
-					{fieldError}
-					{proposalStatus}
-					{activeProposalId}
-					onWithdrawn={() => {
-						activeProposalId = null;
-						proposalStatus = null;
-					}}
-					onsubmit={submitAllChanges}
-					submitting={savingField !== null}
-					submitDisabled={allFieldsUnchanged}
-					bind:submitterNameDraft
-					bind:nameDraft
-					bind:shortNameDraft
-					bind:descriptionDraft
-					bind:genderDraft
-					bind:isUpManagedDraft
-					bind:capacityDraft
-					bind:priceRangeDraft
-					bind:managingOfficeDraft
-					bind:contactEmailDraft
-					bind:contactPhoneDraft
-					bind:amenitiesDraft
-					bind:facebookLinkDraft
-					bind:osmLinkDraft
-					bind:photosDraft
-					{fieldLabel}
-					{fieldIsUnchanged}
-					{saveField}
-					{enablePinProposal}
-				/>
-
-				{#if mergePrompt}
-					<MergeEntityPrompt
-						entityKind="dorm"
-						sourceLabel={dorm.dormName}
-						candidateLabel={mergePrompt.candidate.dormName}
-						detail="Event links and metadata move to the kept dorm. Merge"
-						merging={mergingEntity}
-						disabled={savingField !== null}
-						onconfirm={confirmDormMerge}
-						ondismiss={dismissMergePrompt}
-					/>
-				{/if}
-			</section>
-		{/if} -->
-
-		<!-- {#if !editing && showDormDetails}
-			<section class="entity-dorm-details" aria-label="Details and amenities">
-				<h3 class="font-semibold">Details & amenities</h3>
-
-				{#if dorm.managingOffice}
-					<div class="entity-detail-row">
-						<Building2 size={14} />
-						<div class="entity-detail-row__content">
-							<span class="entity-detail-row__label">Managing office</span>
-							<span class="entity-detail-row__value">{dorm.managingOffice}</span>
-						</div>
-					</div>
-				{/if}
-
-				{#if dorm.contactEmail}
-					<div class="entity-detail-row">
-						<Mail size={14} />
-						<div class="entity-detail-row__content">
-							<span class="entity-detail-row__label">Email</span>
-							<a
-								href="mailto:{dorm.contactEmail}"
-								class="entity-detail-row__value entity-detail-row__value--link"
-							>
-								{dorm.contactEmail}
-							</a>
-						</div>
-					</div>
-				{/if}
-
-				{#if contactPhones.length > 0}
-					<div class="entity-detail-row">
-						<Phone size={14} />
-						<div class="entity-detail-row__content">
-							<span class="entity-detail-row__label">Phone</span>
-							<span class="entity-detail-row__value">{contactPhones.join(', ')}</span>
-						</div>
-					</div>
-				{/if}
-
-				{#if amenities.length > 0}
-					<div class="entity-tag-block">
-						<span class="entity-detail-row__label">Amenities</span>
-						<div class="flex flex-wrap gap-2">
-							{#each amenities as amenity (amenity)}
-								<span class="rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700">{amenity}</span>
-							{/each}
-						</div>
-					</div>
-				{/if}
-
-				{#if dorm.isUpManaged || dorm.facebookLink || (!dorm.isUpManaged && dorm.priceRange)}
-					<div class="entity-dorm-details__links">
-						{#if dorm.isUpManaged}
-							<EntityExternalLink
-								href="https://uplbosa.org"
-								label="UPLB OSA website"
-								ariaLabel="Open UPLB OSA website (opens in new tab)"
-							/>
-						{:else if dorm.priceRange}
-							<span class="price-disclaimer">
-								<TriangleAlert size={12} />
-								Verify price with owner
-							</span>
-						{/if}
-						{#if dorm.facebookLink}
-							<EntityExternalLink
-								href={dorm.facebookLink}
-								label="Facebook"
-								ariaLabel="Open {dorm.dormName} Facebook page (opens in new tab)"
-							/>
-						{/if}
-					</div>
-				{/if}
-			</section>
-		{/if} -->
-	{:else}
-		<div class="no-results">Dorm not found.</div>
-	{/if}
+<div data-sheet-peek-end>
+	<PlacePhotos
+		kind="dorm"
+		name={dorm.dormName}
+		imageUrl={dorm.imageUrl}
+		lat={dorm.lat}
+		lon={dorm.lon}
+		showEmpty
+	/>
 </div>
+{#if dorm.lat != null && dorm.lon != null}
+	<EntityStreetAddress lat={dorm.lat} lon={dorm.lon} />
+{/if}
+{#if dorm.description}<p class="about">{expandCampusAbbreviations(dorm.description)}</p>{/if}
+{#if dorm.isUpManaged}
+	<section class="curfew" aria-labelledby="dorm-curfew-heading">
+		<h3 id="dorm-curfew-heading">Curfew and permits</h3>
+		<div>
+			<strong>{CAMPUS_CURFEW.hours.replace('–', ' to ')}</strong>
+			<p>No loitering on campus during these hours.</p>
+		</div>
+		<ul>
+			<Row title="Back by 12 midnight" detail="You need a late permit">
+				{#snippet icon()}<DesignIcon name="clock" size={22} />{/snippet}
+			</Row>
+			<Row title="Back after 12 midnight" detail="You need an overnight permit">
+				{#snippet icon()}<DesignIcon name="clock" size={22} />{/snippet}
+			</Row>
+			<Row title="Leaving during curfew" detail="Only with an authorized guardian">
+				{#snippet icon()}<DesignIcon name="info" size={22} />{/snippet}
+			</Row>
+		</ul>
+		<Button kind="secondary" href="/wiki/campus-curfew">
+			{#snippet icon()}<DesignIcon name="external" />{/snippet}
+			Read the full policy
+		</Button>
+	</section>
+{/if}
+{#if hasContacts}<section class="curfew" aria-labelledby="dorm-contact-heading">
+		<h3 id="dorm-contact-heading">Contact and details</h3>
+		<ul>
+			{#if dorm.managingOffice}
+				<Row title={dorm.managingOffice} detail="Managing office">
+					{#snippet icon()}<DesignIcon name="office" size={22} />{/snippet}
+				</Row>
+			{/if}
+			{#each contactPhones as phone (phone)}
+				<Row title={phone} detail="Phone">
+					{#snippet icon()}<DesignIcon name="info" size={22} />{/snippet}
+					{#snippet trailing()}
+						<Button
+							kind="soft"
+							size="small"
+							href={`tel:${phone.replace(/[^+\d]/g, '')}`}
+							aria-label={`Call ${phone}`}
+						>
+							Call
+						</Button>
+					{/snippet}
+				</Row>
+			{/each}
+			{#if dorm.contactEmail}
+				<Row title={dorm.contactEmail} detail="Email">
+					{#snippet icon()}<DesignIcon name="share" size={22} />{/snippet}
+					{#snippet trailing()}
+						<Button
+							kind="soft"
+							size="small"
+							href={`mailto:${dorm.contactEmail}`}
+							aria-label={`Email ${dorm.contactEmail}`}
+						>
+							Write
+						</Button>
+					{/snippet}
+				</Row>
+			{/if}
+			{#if dorm.facebookLink}
+				<Row title="Facebook page">
+					{#snippet icon()}<DesignIcon name="external" size={22} />{/snippet}
+					{#snippet trailing()}
+						<Button
+							kind="soft"
+							size="small"
+							href={dorm.facebookLink ?? ''}
+							target="_blank"
+							aria-label={`Open the ${dorm.dormName} Facebook page`}
+						>
+							Open
+						</Button>
+					{/snippet}
+				</Row>
+			{/if}
+			{#if dorm.isUpManaged}
+				<Row title="UPLB OSA website" detail="Applications and housing">
+					{#snippet icon()}<DesignIcon name="external" size={22} />{/snippet}
+					{#snippet trailing()}
+						<Button
+							kind="soft"
+							size="small"
+							href="https://uplbosa.org"
+							target="_blank"
+							aria-label="Open the UPLB OSA website"
+						>
+							Open
+						</Button>
+					{/snippet}
+				</Row>
+			{:else if dorm.priceRange}
+				<Row title={dorm.priceRange} detail="Check the price with the owner">
+					{#snippet icon()}<DesignIcon name="info" size={22} />{/snippet}
+				</Row>
+			{/if}
+			{#if amenities.length > 0}
+				<Row title={amenities.join(', ')} detail="What it has">
+					{#snippet icon()}<DesignIcon name="check" size={22} />{/snippet}
+				</Row>
+			{/if}
+		</ul>
+	</section>{/if}
+{#if dorm.lat != null && dorm.lon != null}
+	<Nearby at={{ lat: dorm.lat, lon: dorm.lon }} self={`/map/dorms/${dorm.id}`} />
+{/if}
+<PlaceFooter
+	type="dorm"
+	name={dorm.dormName}
+	edit={{
+		id: dorm.id,
+		version: dorm.version,
+		dormName: dorm.dormName,
+		description: dorm.description ?? ''
+	}}
+	updatedAt={dorm.updatedAt}
+	at={dorm}
+/>
 
-<!-- <style>
-	/* @import './entity-detail.css'; */
-	@import '../editor/entity-editor.css';
-	@import '../map-chrome/map-chrome.css';
-
-	/* Each badge only sets its tone; .entity-meta-chip derives border + wash. */
-	.gender-badge {
-		color: color-mix(in srgb, var(--badge-color) 85%, black);
+<style>
+	.curfew {
+		display: grid;
+		gap: 0.75rem;
 	}
 
-	.capacity-badge {
-		color: var(--theme-text-2, hsl(0, 0%, 30%));
+	.curfew h3 {
+		font-weight: 600;
+		line-height: 1.3;
 	}
 
-	.up-badge {
-		color: var(--theme-accent-text, hsl(5, 53%, 32%));
+	.curfew div {
+		padding: 0.625rem 0.75rem;
+		border-radius: var(--radius-xl);
+		background: var(--theme-soft);
 	}
 
-	.private-badge {
-		color: hsl(210, 55%, 36%);
+	.curfew strong {
+		font-size: 1.25rem;
+		font-weight: 700;
+		line-height: 1.25;
 	}
 
-	.price-badge {
-		color: hsl(150, 45%, 27%);
-	}
-
-	.price-disclaimer {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.2rem;
-		font-size: 0.6875rem;
-		color: hsl(35, 80%, 45%);
-		font-weight: 500;
-	}
-
-	.no-results {
-		color: var(--theme-text-muted, #666);
+	.curfew p {
 		font-size: 0.875rem;
-		text-align: center;
-		padding: 1rem 0;
+		line-height: 1.4;
 	}
-</style> -->
+
+	.about {
+		line-height: 1.5;
+	}
+</style>

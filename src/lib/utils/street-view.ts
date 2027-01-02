@@ -51,6 +51,9 @@ export type StreetViewImageOptions = {
 	 * finds nothing where 100 finds the frontage.
 	 */
 	radius?: number;
+	/** An exact panorama instead of the one nearest to `coords`, for headings
+	 * that were computed from it. */
+	pano?: string;
 };
 
 export type StreetViewMetadata =
@@ -83,7 +86,7 @@ export function streetViewImageUrl(
 	const height = clamp(Math.round(options.height ?? 400), 16, MAX_SIZE);
 	const params = new URLSearchParams({
 		size: `${width}x${height}`,
-		location: `${coords.lat},${coords.lng}`,
+		...(options.pano ? { pano: options.pano } : { location: `${coords.lat},${coords.lng}` }),
 		key
 	});
 	if (options.heading !== undefined) params.set('heading', String(Math.round(options.heading)));

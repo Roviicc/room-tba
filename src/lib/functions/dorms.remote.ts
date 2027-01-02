@@ -14,14 +14,18 @@ import { eq, isNotNull, or } from 'drizzle-orm';
 
 /** Id, name and coordinates of every dorm, for the map pins. */
 export const getMapDormsData = query(async () => {
-	const rows = await db.select({
-        id: dormsTable.id,
-        version: dormsTable.version,
-        name: dormsTable.dormName,
-        lon: dormsTable.lon,
-        lat: dormsTable.lat,
-        isUpManaged: dormsTable.isUpManaged
-    }).from(dormsTable).where(or(isNotNull(dormsTable.lon), isNotNull(dormsTable.lat)));
+	const rows = await db
+		.select({
+			id: dormsTable.id,
+			version: dormsTable.version,
+			name: dormsTable.dormName,
+			lon: dormsTable.lon,
+			lat: dormsTable.lat,
+			gender: dormsTable.gender,
+			isUpManaged: dormsTable.isUpManaged
+		})
+		.from(dormsTable)
+		.where(or(isNotNull(dormsTable.lon), isNotNull(dormsTable.lat)));
 
 	return rows;
 });
@@ -36,7 +40,7 @@ export const getDormById = query(TableIdSchema, async (id) => {
 });
 
 /** One page of dorms by name, 8 per page. */
-export const getDormsList = query(ListQuerySchema, async(offset = 0) => {
+export const getDormsList = query(ListQuerySchema, async (offset = 0) => {
 	const rows = await db
 		.select()
 		.from(dormsTable)
@@ -44,7 +48,7 @@ export const getDormsList = query(ListQuerySchema, async(offset = 0) => {
 		.limit(8)
 		.offset(8 * offset);
 	return rows;
-})
+});
 
 /** Editors publish a dorm edit. Everyone else files it as a proposal for review. */
 export const addDormSuggestion = form(DormProposalSchema, async ({ meta, body }) => {

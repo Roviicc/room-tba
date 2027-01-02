@@ -65,7 +65,7 @@ export function buildingMatchesTypeFilter(
 
 export function dormMatchesTypeFilter(dorm: DormData, filter: BuildingTypeFilter) {
 	if (filter === 'all') return true;
-	if (filter === 'up-managed-dorm') return dorm.isUpManaged;
+	if (filter === 'up-managed-dorm') return Boolean(dorm.isUpManaged);
 	if (filter === 'non-up-managed-dorm') return !dorm.isUpManaged;
 	return false;
 }
@@ -122,4 +122,24 @@ export function getBuildingTypeFilterOptions(
 	];
 
 	return options.filter((option) => option.value === 'all' || option.count > 0);
+}
+
+/** Ways to narrow the dorm list and its pins. */
+export const DORM_KINDS = [
+	{ id: 'up', label: 'UP dorms', noun: 'UP dorm' },
+	{ id: 'private', label: 'Private', noun: 'private dorm' },
+	{ id: 'female', label: 'Women', noun: 'women’s dorm' },
+	{ id: 'male', label: 'Men', noun: 'men’s dorm' },
+	{ id: 'coed', label: 'Co-ed', noun: 'co-ed dorm' }
+] as const;
+export type DormKind = (typeof DORM_KINDS)[number]['id'];
+
+export function dormMatchesKind(
+	dorm: { isUpManaged?: boolean | null; gender?: string | null },
+	kind: DormKind | null
+) {
+	if (kind === null) return true;
+	if (kind === 'up') return Boolean(dorm.isUpManaged);
+	if (kind === 'private') return !dorm.isUpManaged;
+	return dorm.gender === kind;
 }

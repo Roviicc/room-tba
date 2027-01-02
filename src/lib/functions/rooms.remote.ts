@@ -14,6 +14,7 @@ export const getRoomsByBuildingId = query(TableIdSchema, async (id) => {
 		.select({
 			id: roomsTable.id,
 			code: roomsTable.code,
+			fullName: roomsTable.fullName,
 			divisionName: divisionsTable.divisionName
 		})
 		.from(roomsTable)
@@ -21,6 +22,26 @@ export const getRoomsByBuildingId = query(TableIdSchema, async (id) => {
 		.where(eq(roomsTable.buildingId, id))
 		.orderBy(roomsTable.code);
 });
+
+/** Every room of a college or an institute, with the building it is in. */
+export const getRoomsOf = query(
+	v.object({ parent: v.picklist(['college', 'division']), id: v.pipe(v.number(), v.integer()) }),
+	({ parent, id }) =>
+		db
+			.select({
+				id: roomsTable.id,
+				code: roomsTable.code,
+				fullName: roomsTable.fullName,
+				buildingId: roomsTable.buildingId,
+				buildingName: buildingsTable.buildingName,
+				lat: buildingsTable.lat,
+				lon: buildingsTable.lon
+			})
+			.from(roomsTable)
+			.leftJoin(buildingsTable, eq(buildingsTable.id, roomsTable.buildingId))
+			.where(eq(parent === 'college' ? roomsTable.collegeId : roomsTable.divisionId, id))
+			.orderBy(buildingsTable.buildingName, roomsTable.code)
+);
 
 /** The room a class lists, by its code. */
 export const getRoomIdByCode = query(v.pipe(v.string(), v.maxLength(80)), async (code) => {
@@ -37,11 +58,16 @@ export const getRoomById = query(TableIdSchema, async (id) => {
 		.select({
 			id: roomsTable.id,
 			code: roomsTable.code,
+			fullName: roomsTable.fullName,
+			category: roomsTable.category,
+			imageUrl: roomsTable.imageUrl,
+			updatedAt: roomsTable.updatedAt,
 			description: roomsTable.description,
 			directions: roomsTable.directions,
 			version: roomsTable.version,
 			buildingId: roomsTable.buildingId,
 			buildingName: buildingsTable.buildingName,
+			buildingDirections: buildingsTable.directions,
 			lat: buildingsTable.lat,
 			lon: buildingsTable.lon
 		})

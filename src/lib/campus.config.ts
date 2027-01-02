@@ -18,6 +18,8 @@ export const campusSite = {
 
 export const campusMap: {
 	maxBounds: [[number, number], [number, number]];
+	/** Area a category chip frames. */
+	coreBounds: [[number, number], [number, number]];
 	defaultCamera: {
 		center: [number, number];
 		zoom: number;
@@ -30,6 +32,11 @@ export const campusMap: {
 		// West/south: Mt. Makiling foothills, BSP Jamboree site, National Arts Center corridor.
 		[121.168, 14.095],
 		[121.335, 14.215]
+	],
+	// Keeps category framing off distant landmarks (e.g. Mt. Makiling Peak 2).
+	coreBounds: [
+		[121.228, 14.148],
+		[121.268, 14.178]
 	],
 	/** Default camera: center [lng, lat], zoom, pitch (0 = top-down, 60 = tilted 3D), bearing. */
 	defaultCamera: {

@@ -27,6 +27,9 @@ export const CAMPUS_BOUNDS = {
 
 export const CAMPUS_DEFAULT_CAMERA = campusMap.defaultCamera;
 
+/** Pins inside this box decide what a category chip frames. */
+export const CAMPUS_CORE_BOUNDS = campusMap.coreBounds;
+
 export const TERRAIN_MAX_BOUNDS: [[number, number], [number, number]] = campusTerrain.maxBounds;
 
 export const TERRAIN_SOURCE_BOUNDS = [

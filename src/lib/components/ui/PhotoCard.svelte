@@ -8,15 +8,15 @@
 		image?: string | null;
 		/** Shown while there is no photo. */
 		icon: string;
-		onclick: () => void;
+		href: string;
 	};
 
-	let { title, detail, image, icon, onclick }: Props = $props();
+	let { title, detail, image, icon, href }: Props = $props();
 	let broken = $state(false);
 </script>
 
 <li>
-	<button type="button" {onclick}>
+	<a {href}>
 		<span class="photo">
 			{#if image && !broken}
 				<img src={image} alt="" loading="lazy" decoding="async" onerror={() => (broken = true)} />
@@ -28,7 +28,7 @@
 			<span class="title">{title}</span>
 			<span class="detail">{detail}</span>
 		</span>
-	</button>
+	</a>
 </li>
 
 <style>
@@ -36,7 +36,7 @@
 		flex: 0 0 9.25rem;
 	}
 
-	button {
+	a {
 		display: flex;
 		flex-direction: column;
 		gap: 0.375rem;
@@ -46,7 +46,7 @@
 		cursor: pointer;
 	}
 
-	button:focus-visible {
+	a:focus-visible {
 		outline: 3px solid var(--theme-focus);
 	}
 
@@ -68,7 +68,7 @@
 		object-fit: cover;
 	}
 
-	button:hover .photo {
+	a:hover .photo {
 		box-shadow: inset 0 0 0 1px var(--theme-line-strong);
 	}
 

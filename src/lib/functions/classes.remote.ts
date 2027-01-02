@@ -82,6 +82,26 @@ export const getClassesByRoomId = query(
 	}
 );
 
+/** When each room of a building has a class in a term. */
+export const getClassesByBuildingId = query(
+	v.object({
+		termId: v.pipe(v.number(), v.integer()),
+		buildingId: v.pipe(v.number(), v.integer())
+	}),
+	({ termId, buildingId }) =>
+		db
+			.select({
+				roomId: classesTable.roomId,
+				courseCode: classesTable.courseCode,
+				section: classesTable.section,
+				type: classesTable.type,
+				schedule: classesTable.schedule
+			})
+			.from(classesTable)
+			.innerJoin(roomsTable, eq(roomsTable.id, classesTable.roomId))
+			.where(and(eq(classesTable.termId, termId), eq(roomsTable.buildingId, buildingId)))
+);
+
 /** Ids of the buildings that host classes in a term. */
 export const getBuildingIdsWithClasses = query(v.pipe(v.number(), v.integer()), async (termId) => {
 	const rows = await db

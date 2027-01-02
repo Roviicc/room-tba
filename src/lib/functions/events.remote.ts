@@ -5,7 +5,11 @@ import { saveEntityCreate, saveEntityEdit } from '#lib/services/contribution/ent
 import { slugifySegment } from '#lib/utils/site.js';
 import { campusInputToWallString } from '#lib/utils/event/event-time.js';
 import { getEventById as loadEvent } from '#lib/services/entity/event.js';
+import { getSeoEvents } from '#lib/services/entity/event.js';
 import { error } from '@sveltejs/kit';
+
+/** Every event on now, coming up or over, for the list. */
+export const getEvents = query(() => getSeoEvents());
 
 /** One event by id. */
 export const getEventById = query(TableIdSchema, async (id) => {

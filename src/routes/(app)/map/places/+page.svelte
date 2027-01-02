@@ -1,8 +1,23 @@
 <script lang="ts">
-	import MapBrowseList from '#lib/components/map/MapBrowseList.svelte';
-	import type { PageData } from './$types';
+	import { page } from '$app/state';
+	import InfoPanel from '#lib/components/new/InfoPanel.svelte';
+	import PageStatus from '#lib/components/place/PageStatus.svelte';
+	import SpotBrowser from '#lib/components/place/SpotBrowser.svelte';
 
-	const { data }: { data: PageData } = $props();
+	const LISTS = {
+		food: { kind: 'food', title: 'Food & stores', noun: 'food place', plural: 'food places' },
+		landmarks: { kind: 'landmark', title: 'Landmarks', noun: 'landmark', plural: 'landmarks' },
+		services: { kind: 'service', title: 'Services', noun: 'service', plural: 'services' }
+	} as const;
+	const list = $derived(
+		LISTS[page.url.searchParams.get('kind') as keyof typeof LISTS] ?? LISTS.landmarks
+	);
 </script>
 
-<MapBrowseList heading="Places" entries={data.items} />
+<InfoPanel>
+	<svelte:boundary>
+		{#snippet pending()}<PageStatus />{/snippet}
+		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		{#key list}<SpotBrowser {...list} />{/key}
+	</svelte:boundary>
+</InfoPanel>

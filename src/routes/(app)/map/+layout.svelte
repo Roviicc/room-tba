@@ -11,7 +11,7 @@
 	import MapHome from '#lib/components/map-chrome/MapHome.svelte';
 	import Search from '#lib/components/new/Search.svelte';
 	import { getEscapeActions, getMapStore, getSheetStore } from '#lib/utils/context.js';
-	import { mapView } from '#lib/utils/map/map-filters.js';
+	import { activeMapFilter, mapView } from '#lib/utils/map/map-filters.js';
 	import ContributionReward from './ContributionReward.svelte';
 	import UIMap from './Map.svelte';
 	import MapEditBar from './MapEditBar.svelte';
@@ -36,6 +36,13 @@
 
 	// Nothing beside the map any more: its middle is the middle again.
 	afterNavigate(({ from }) => {
+		// Back from a place leads to the list it was chosen from.
+		if (view === 'list') {
+			const label = activeMapFilter()?.label ?? 'the list';
+			sheet.origin = { label, href: page.url.pathname + page.url.search };
+		} else if (view !== 'place') {
+			sheet.origin = null;
+		}
 		if (from && view === 'home') map.clearPadding();
 	});
 </script>
@@ -46,6 +53,7 @@
 	<div
 		class="stage"
 		class:at-place={view === 'place'}
+		class:no-search={view !== 'home' && view !== 'list'}
 		class:sheet-open={view !== 'home' && view !== 'screen'}
 		style:--home-height="{view === 'home' ? homeHeight : 0}px"
 		style:--sheet-top={sheet.top > 0 ? `${sheet.top}px` : undefined}
@@ -56,7 +64,12 @@
 		{:else}
 			<Search />
 			{#if view === 'place'}
-				<a class="back" href={resolve('map')} aria-label="Back to the map">
+				{@const back = sheet.parent ?? sheet.origin}
+				<a
+					class="back"
+					href={back?.href ?? '/map'}
+					aria-label={back ? `Back to ${back.label}` : 'Back to the map'}
+				>
 					<DesignIcon name="back" size={22} />
 				</a>
 			{/if}
@@ -164,6 +177,11 @@
 
 	@media (max-width: 47.99rem) and (min-height: 500.02px),
 		(max-width: 47.99rem) and (orientation: portrait) {
+		/* A page has Back and its own close. */
+		.no-search :global(.search) {
+			display: none;
+		}
+
 		.at-place .back {
 			display: inline-flex;
 		}

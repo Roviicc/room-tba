@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { afterNavigate } from '$app/navigation';
 	import { navigating } from '$app/state';
+	import PageStatus from '#lib/components/place/PageStatus.svelte';
 	import InfoPanel from '#lib/components/new/InfoPanel.svelte';
 	import { getDormById } from '#lib/functions/dorms.remote.js';
 	import { getMapStore, getSearchInfo } from '#lib/utils/context.js';
@@ -36,12 +37,8 @@
 
 <InfoPanel>
 	<svelte:boundary>
-		{#snippet failed()}
-			failed to load
-		{/snippet}
-		{#snippet pending()}
-			Loading...
-		{/snippet}
+		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		{#snippet pending()}<PageStatus />{/snippet}
 		<DormResult dorm={await dorm} />
 	</svelte:boundary>
 </InfoPanel>

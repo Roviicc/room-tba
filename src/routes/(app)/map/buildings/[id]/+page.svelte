@@ -5,6 +5,7 @@
 	import { getMapStore, getSearchInfo } from '#lib/utils/context.js';
 	import { onMount } from 'svelte';
 	import BuildingResult from './BuildingResult.svelte';
+	import PageStatus from '#lib/components/place/PageStatus.svelte';
 	import InfoPanel from '#lib/components/new/InfoPanel.svelte';
 
 	const { params } = $props();
@@ -35,12 +36,8 @@
 
 <InfoPanel>
 	<svelte:boundary>
-		{#snippet failed()}
-			failed to load
-		{/snippet}
-		{#snippet pending()}
-			Loading...
-		{/snippet}
+		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		{#snippet pending()}<PageStatus />{/snippet}
 		<BuildingResult building={await building} />
 	</svelte:boundary>
 </InfoPanel>

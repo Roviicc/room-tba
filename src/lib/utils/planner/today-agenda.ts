@@ -45,7 +45,7 @@ function addDays(dateKey: string, days: number): string {
 	return date.toISOString().slice(0, 10);
 }
 
-function formatClock(minutes: number): string {
+export function formatClock(minutes: number): string {
 	const hour24 = Math.floor(minutes / 60) % 24;
 	const minute = minutes % 60;
 	const period = hour24 >= 12 ? 'PM' : 'AM';

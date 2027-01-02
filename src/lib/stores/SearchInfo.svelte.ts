@@ -25,10 +25,13 @@ export default class SearchInfo {
 
 	hasActiveResult() {
 		if (this._searchInfo.category === null) return false;
-		return ['building', 'organization', 'place', 'dorm'].includes(this._searchInfo.category);
+		return ['building', 'room', 'organization', 'place', 'dorm'].includes(
+			this._searchInfo.category
+		);
 	}
 
 	isActiveMarker(value: string, category: SearchInfoState['category']): boolean {
+		if (category === 'building' && value === this._searchInfo.building) return true;
 		return value === this._searchInfo.value && category === this._searchInfo.category;
 	}
 

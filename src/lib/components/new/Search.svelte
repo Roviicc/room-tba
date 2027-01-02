@@ -88,11 +88,7 @@
 	);
 </script>
 
-<div
-	class="search"
-	class:searching={focused}
-	class:under-place={!focused && view !== 'home' && view !== 'list'}
->
+<div class="search" class:searching={focused}>
 	<div class="bar">
 		{#if phone.current && focused}
 			<button
@@ -311,11 +307,6 @@
 			flex: 1;
 			margin-inline: -1rem;
 			padding: 0.5rem 1rem max(1rem, env(safe-area-inset-bottom, 0px));
-		}
-
-		/* A place has Back and its own close. */
-		.under-place {
-			display: none;
 		}
 
 		/* The chips run off the edge of the screen. */

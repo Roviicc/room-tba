@@ -1,53 +1,158 @@
 <script lang="ts">
-	import { resolve } from '$app/paths';
-	import { getRoomsByBuildingId } from '#lib/functions/rooms.remote.js';
+	import { untrack } from 'svelte';
+	import DesignIcon from '#lib/components/DesignIcon.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Chip from '#lib/components/ui/Chip.svelte';
+	import Row from '#lib/components/ui/Row.svelte';
+	import type { getClassesByBuildingId } from '#lib/functions/classes.remote.js';
+	import type { getRoomsByBuildingId } from '#lib/functions/rooms.remote.js';
+	import { roomStatus } from '#lib/utils/room-day.js';
 
-	const { buildingId }: { buildingId: number } = $props();
+	type Props = {
+		rooms: Awaited<ReturnType<typeof getRoomsByBuildingId>>;
+		/** Null while unknown, or on a break, when nothing is on "now". */
+		classes: Awaited<ReturnType<typeof getClassesByBuildingId>> | null;
+		now: Date;
+	};
 
-	const rooms = $derived(await getRoomsByBuildingId(buildingId));
-	// Long room lists split by institute once a building holds more than one.
-	const groups = $derived.by(() => {
-		const byName = new Map<string, typeof rooms>();
-		for (const room of rooms) {
-			const name = room.divisionName ?? '';
-			byName.set(name, [...(byName.get(name) ?? []), room]);
-		}
-		return [...byName]
-			.map(([name, list]) => ({ name: name || 'Other rooms', rooms: list }))
-			.sort((a, b) =>
-				a.name === 'Other rooms' ? 1 : b.name === 'Other rooms' ? -1 : a.name.localeCompare(b.name)
-			);
+	let { rooms, classes, now }: Props = $props();
+
+	/** Rows before "See all"; the rest append in place. */
+	const FIRST_ROWS = 6;
+
+	let search = $state('');
+	let freeOnly = $state(false);
+	let showAll = $state(false);
+	const listKey = $derived(rooms.map((room) => room.id).join());
+	$effect(() => {
+		void listKey;
+		untrack(() => {
+			search = '';
+			freeOnly = false;
+			showAll = false;
+		});
 	});
+
+	const rows = $derived(
+		[...rooms]
+			.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }))
+			.map((room) => ({
+				room,
+				status:
+					classes &&
+					roomStatus(
+						classes.filter((row) => row.roomId === room.id),
+						now
+					)
+			}))
+	);
+	// Longest free first.
+	const free = $derived(
+		rows
+			.filter((row) => row.status && !row.status.busy)
+			.sort((a, b) => (b.status?.nextStart ?? 0) - (a.status?.nextStart ?? 0))
+	);
+	const needle = $derived(search.trim().toLowerCase());
+	const matches = $derived(
+		(freeOnly ? free : rows).filter(({ room }) =>
+			`${room.code} ${room.fullName ?? ''}`.toLowerCase().includes(needle)
+		)
+	);
+	// While searching every match shows: one behind "See all" looks missing.
+	const visible = $derived(showAll || needle ? matches : matches.slice(0, FIRST_ROWS));
 </script>
 
-{#snippet chips(list: typeof rooms)}
-	<div class="flex flex-wrap gap-2">
-		{#each list as room (room.id)}
-			<a
-				class="rounded-full bg-neutral-100 px-2 py-1 text-xs text-neutral-700 hover:bg-neutral-200"
-				href={resolve('/map/rooms/[id]', { id: String(room.id) })}
-			>
-				{room.code}
-			</a>
-		{/each}
-	</div>
-{/snippet}
-
-{#if rooms.length > 0}
-	<section aria-label="Rooms">
-		<h3 class="font-semibold">Rooms</h3>
-		{#if rooms.length > 12 && groups.length > 1}
-			{#each groups as group (group.name)}
-				<details class="border-t border-neutral-200 py-1 first-of-type:border-t-0">
-					<summary class="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">
-						{group.name}
-						<span class="ml-auto text-xs font-normal text-neutral-500">{group.rooms.length}</span>
-					</summary>
-					{@render chips(group.rooms)}
-				</details>
-			{/each}
-		{:else}
-			{@render chips(rooms)}
-		{/if}
-	</section>
+{#if rooms.length > FIRST_ROWS}
+	<label class="search">
+		<DesignIcon name="search" />
+		<input
+			type="search"
+			placeholder="Find a room here"
+			aria-label="Find a room here"
+			autocomplete="off"
+			bind:value={search}
+		/>
+	</label>
 {/if}
+{#if classes}
+	<div class="filters" role="group" aria-label="Show">
+		<Chip active={!freeOnly} onclick={() => (freeOnly = false)}>
+			All rooms, {rooms.length}
+		</Chip>
+		<Chip active={freeOnly} onclick={() => (freeOnly = true)}>
+			No class now, {free.length}
+		</Chip>
+	</div>
+{/if}
+{#if visible.length > 0}
+	<ul aria-label="Rooms">
+		{#each visible as { room, status } (room.id)}
+			<Row
+				title={room.code}
+				detail={status?.title ?? room.fullName ?? undefined}
+				href={`/map/rooms/${room.id}`}
+			/>
+		{/each}
+	</ul>
+{:else}
+	<p class="note" role="status">
+		{needle
+			? `No room matches “${search.trim()}”.`
+			: freeOnly
+				? 'Every room has a class right now.'
+				: 'No rooms listed for this building yet.'}
+	</p>
+{/if}
+{#if matches.length > visible.length}
+	<Button kind="secondary" onclick={() => (showAll = true)}>
+		{#snippet icon()}<DesignIcon name="list" />{/snippet}
+		See all {matches.length} rooms
+	</Button>
+{/if}
+{#if classes}
+	<p class="note">From class schedules only. A room may still be used for other things.</p>
+{/if}
+
+<style>
+	.search {
+		display: flex;
+		align-items: center;
+		gap: 0.625rem;
+		box-sizing: border-box;
+		height: 3rem;
+		padding: 0 1rem;
+		border: 1px solid var(--theme-line);
+		border-radius: var(--radius-full);
+		color: var(--theme-accent-text);
+	}
+
+	.search:focus-within {
+		outline: 2px solid var(--theme-focus);
+	}
+
+	input {
+		flex: 1;
+		min-width: 0;
+		border: 0;
+		outline: none;
+		background: none;
+		color: var(--theme-text);
+		font-size: 1rem;
+	}
+
+	input::placeholder {
+		color: var(--theme-text-muted);
+	}
+
+	.filters {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.375rem;
+	}
+
+	.note {
+		color: var(--theme-text-muted);
+		font-size: 0.875rem;
+		line-height: 1.4;
+	}
+</style>

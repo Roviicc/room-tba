@@ -40,7 +40,7 @@
 	const sheet = getSheetStore();
 	let container = $state<HTMLDivElement | null>(null);
 	/** One place is the point: the rest step back to dots. */
-	const othersAsDots = $derived(mapView(page.route.id) === 'place' && page.params.id !== undefined);
+	const othersAsDots = $derived(mapView(page.route.id) === 'place' && searchInfo.hasActiveResult());
 	let pinGroups = new Map<Element, HTMLElement[]>();
 	let frame = 0;
 

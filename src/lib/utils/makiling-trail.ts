@@ -325,3 +325,15 @@ export function searchTrail(query: string): TrailSearchHit[] {
 			.map((stop) => ({ target: stop.id, label: stop.name, secondary: trail.name }))
 	]);
 }
+
+/** The stop for a directory place (trailhead, Peak 2), if a trail has one. */
+export function trailStopForPlace(placeName: string | null | undefined): MeasuredTrailStop | null {
+	if (!placeName) return null;
+	for (const trail of MAKILING_TRAILS) {
+		const stop = getTrailStops(trail.id).find(
+			(item) => item.placeName === placeName || item.sideTripPlaceName === placeName
+		);
+		if (stop) return stop;
+	}
+	return null;
+}

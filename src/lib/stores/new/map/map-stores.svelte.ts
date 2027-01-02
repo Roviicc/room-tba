@@ -28,8 +28,12 @@ type InitialMapOptions = Pick<
 export class MapStore {
 	/** Map left above a sheet, at least: enough for a pin to stand in. */
 	private static MIN_STRIP = 96;
+	/** Close enough to see where a chosen place stands. */
+	private static PLACE_ZOOM = 16.2;
 	private mapInstance: maplibre.MapLibreMap | undefined = $state.raw();
 	private phone: MediaQuery;
+	/** Chosen before the map was there (a link to a place): it starts there. */
+	private opensAt: FlyToOptions['center'] | null = null;
 	// Emphasize buildings hosting the user's planner classes; dim other pins.
 	// highlightMyBuildings: boolean = $state(false);
 	/** Org/place pins are also zoom-gated in Map.svelte. The legend reads this
@@ -53,7 +57,12 @@ export class MapStore {
 	}
 
 	public getRawInstance = () => this.mapInstance;
-	public setRawInstance = (v: maplibre.MapLibreMap | undefined) => (this.mapInstance = v);
+	public setRawInstance = (v: maplibre.MapLibreMap | undefined) => {
+		this.mapInstance = v;
+		if (!v || !this.opensAt) return;
+		v.jumpTo({ center: this.opensAt, padding: this.calculatePadding() });
+		this.opensAt = null;
+	};
 
 	public startPickingPin() {
 		this.pickingPin = true;
@@ -81,18 +90,50 @@ export class MapStore {
 	}
 
 	public centerMarker(center: FlyToOptions['center'], zoom?: FlyToOptions['zoom']) {
-		if (!this.mapInstance) return;
+		if (!this.mapInstance) {
+			this.opensAt = center ?? null;
+			return;
+		}
 		this.mapInstance.flyTo({
 			center,
 			duration: 1000,
-			zoom,
+			zoom: zoom ?? Math.max(this.mapInstance.getZoom(), MapStore.PLACE_ZOOM),
 			padding: this.calculatePadding()
 		});
 	}
 
-	public fitBounds(bounds: maplibre.LngLatBoundsLike) {
+	public fitBounds(bounds: maplibre.LngLatBoundsLike, options: { maxZoom?: number } = {}) {
 		if (!this.mapInstance) return;
-		this.mapInstance.fitBounds(bounds, { duration: 1000, padding: this.calculatePadding() });
+		const gap = 48;
+		const covered = this.calculatePadding();
+		// fitBounds adds its padding to what the camera already keeps clear.
+		this.mapInstance.setPadding({ top: 0, right: 0, bottom: 0, left: 0 });
+		this.mapInstance.fitBounds(bounds, {
+			duration: 1000,
+			...options,
+			padding: {
+				top: 64 + gap,
+				right: gap,
+				bottom: covered.bottom + gap,
+				left: covered.left + gap
+			}
+		});
+	}
+
+	/** Whether a [lng, lat] point stands in the part of the map nothing covers. */
+	public inView(point: [number, number]): boolean {
+		if (!this.mapInstance) return true;
+		const covered = this.calculatePadding();
+		const { clientWidth, clientHeight } = this.mapInstance.getContainer();
+		const { x, y } = this.mapInstance.project(point);
+		// Half a pin may stick out and still be seen.
+		const slack = 24;
+		return (
+			x > covered.left - slack &&
+			x < clientWidth + slack &&
+			y > 64 - slack &&
+			y < clientHeight - covered.bottom + slack
+		);
 	}
 
 	/** The sheet has settled somewhere else: keep the same spot in view. */

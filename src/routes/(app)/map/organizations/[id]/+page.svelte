@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { afterNavigate } from '$app/navigation';
 	import { navigating } from '$app/state';
+	import PageStatus from '#lib/components/place/PageStatus.svelte';
 	import InfoPanel from '#lib/components/new/InfoPanel.svelte';
 	import OrgResult from './OrgResult.svelte';
+	import { getBuildingById } from '#lib/functions/buildings.remote.js';
 	import { getOrgById } from '#lib/functions/organizations.remote.js';
 	import { getMapStore, getSearchInfo } from '#lib/utils/context.js';
-	import { onMount, untrack } from 'svelte';
-	// import { onMount, untrack } from 'svelte';
+	import { onMount } from 'svelte';
 
 	const { params } = $props();
 	const searchInfo = getSearchInfo();
@@ -23,9 +24,11 @@
 
 	async function syncSearchView() {
 		const orgRes = await org;
-		if (orgRes.lon && orgRes.lat) {
-			map.centerMarker([orgRes.lon, orgRes.lat]);
-		}
+		const at =
+			orgRes.lat != null || !orgRes.buildingId
+				? orgRes
+				: await getBuildingById(String(orgRes.buildingId));
+		if (at.lon && at.lat) map.centerMarker([at.lon, at.lat]);
 		searchInfo.updateQuery({
 			category: 'organization',
 			type: 'result',
@@ -36,12 +39,8 @@
 
 <InfoPanel>
 	<svelte:boundary>
-		{#snippet failed()}
-			failed to load
-		{/snippet}
-		{#snippet pending()}
-			Loading...
-		{/snippet}
+		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		{#snippet pending()}<PageStatus />{/snippet}
 		<OrgResult organization={await org} />
 	</svelte:boundary>
 </InfoPanel>

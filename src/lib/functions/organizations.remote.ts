@@ -5,7 +5,7 @@ import {
 	OrgProposalSchema,
 	TableIdSchema
 } from '#lib/schema/functions.js';
-import { organizationsTable } from '#lib/server/db/schema.js';
+import { buildingsTable, organizationsTable } from '#lib/server/db/schema.js';
 import { db } from '#lib/utils/db.js';
 import { error } from '@sveltejs/kit';
 import {
@@ -14,22 +14,23 @@ import {
 	type OrgCreateInput
 } from '#lib/services/admin/actions.js';
 import { saveEntityCreate, saveEntityEdit } from '#lib/services/contribution/entity-edit.js';
-import { eq, isNotNull, or } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 /** Id, name and coordinates of every organization, for the map pins. */
 export const getMapOrgsData = query(async () => {
-	const hasLocationRows = await db
+	const rows = await db
 		.select({
 			name: organizationsTable.name,
 			id: organizationsTable.id,
 			version: organizationsTable.version,
-			lon: organizationsTable.lon,
-			lat: organizationsTable.lat,
+			// Its own pin, or the building it is in.
+			lon: sql<number | null>`coalesce(${organizationsTable.lon}, ${buildingsTable.lon})`,
+			lat: sql<number | null>`coalesce(${organizationsTable.lat}, ${buildingsTable.lat})`,
 			category: organizationsTable.category
 		})
 		.from(organizationsTable)
-		.where(or(isNotNull(organizationsTable.lon), isNotNull(organizationsTable.lat)));
-	return hasLocationRows;
+		.leftJoin(buildingsTable, eq(buildingsTable.id, organizationsTable.buildingId));
+	return rows.filter((row) => row.lat !== null && row.lon !== null);
 });
 
 /** One organization by id. */
@@ -58,7 +59,7 @@ export const getOrgsByBuildingId = query(TableIdSchema, async (id) => {
 });
 
 /** One page of organizations by name, 8 per page. */
-export const getOrgsList = query(ListQuerySchema, async(offset = 0) => {
+export const getOrgsList = query(ListQuerySchema, async (offset = 0) => {
 	const rows = await db
 		.select()
 		.from(organizationsTable)
@@ -66,18 +67,22 @@ export const getOrgsList = query(ListQuerySchema, async(offset = 0) => {
 		.limit(8)
 		.offset(8 * offset);
 	return rows;
-})
+});
 
 /** Editors publish an organization edit. Everyone else files it as a proposal for review. */
 export const addOrgSuggestion = form(OrgProposalSchema, async ({ meta, body }) => {
-	const [current] = await db.select().from(organizationsTable).where(eq(organizationsTable.id, meta.entityId));
+	const [current] = await db
+		.select()
+		.from(organizationsTable)
+		.where(eq(organizationsTable.id, meta.entityId));
 	if (!current) error(404, 'Not found');
 	const result = await saveEntityEdit({
 		entityType: 'organization',
 		meta,
 		body,
 		current,
-		publish: (patch, editedBy) => updateOrganization(meta.entityId, patch, meta.baseVersion, editedBy)
+		publish: (patch, editedBy) =>
+			updateOrganization(meta.entityId, patch, meta.baseVersion, editedBy)
 	});
 	if (result.published) {
 		await getOrgById(String(meta.entityId)).refresh();

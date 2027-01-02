@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { HTMLButtonAttributes } from 'svelte/elements';
+	import type { HTMLButtonAttributes, MouseEventHandler } from 'svelte/elements';
 
 	type Props = HTMLButtonAttributes & {
 		kind?: 'primary' | 'secondary' | 'soft';
@@ -32,6 +32,7 @@
 		rel={target && 'noopener noreferrer'}
 		class="button {kind} {size}"
 		aria-label={rest['aria-label']}
+		onclick={rest.onclick as unknown as MouseEventHandler<HTMLAnchorElement>}
 	>
 		{@render icon?.()}
 		{@render children()}

@@ -25,6 +25,8 @@ export interface SearchInfoState {
 		| null;
 	value: string;
 	eventSlug?: string;
+	/** A room's building: its pin stands for the room. */
+	building?: string;
 }
 
 export type SidebarOpenType =
