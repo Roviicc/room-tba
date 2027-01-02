@@ -11,7 +11,7 @@
 </script>
 
 <!-- The search field sits on the left of this bar; see Search.svelte. -->
-<header aria-label="App navigation">
+<header class="desktop-top-bar" aria-label="App navigation">
 	<nav aria-label="Primary">
 		{#each PRIMARY_TABS as tab (tab.id)}
 			<a
