@@ -102,22 +102,34 @@ export class MapStore {
 		});
 	}
 
-	public fitBounds(bounds: maplibre.LngLatBoundsLike, options: { maxZoom?: number } = {}) {
+	public fitBounds(
+		bounds: maplibre.LngLatBoundsLike,
+		options: { maxZoom?: number; top?: number } = {}
+	) {
 		if (!this.mapInstance) return;
 		const gap = 48;
+		const { top = 64, ...rest } = options;
 		const covered = this.calculatePadding();
 		// fitBounds adds its padding to what the camera already keeps clear.
 		this.mapInstance.setPadding({ top: 0, right: 0, bottom: 0, left: 0 });
 		this.mapInstance.fitBounds(bounds, {
 			duration: 1000,
-			...options,
+			...rest,
 			padding: {
-				top: 64 + gap,
+				top: (this.phone.current ? top : 64) + gap,
 				right: gap,
 				bottom: covered.bottom + gap,
 				left: covered.left + gap
 			}
 		});
+	}
+
+	/** The middle of the part of the map nothing covers, in its pixels. */
+	public freeCenter(): [number, number] {
+		if (!this.mapInstance) return [0, 0];
+		const covered = this.calculatePadding();
+		const { clientWidth, clientHeight } = this.mapInstance.getContainer();
+		return [(covered.left + clientWidth) / 2, (clientHeight - covered.bottom) / 2];
 	}
 
 	/** Whether a [lng, lat] point stands in the part of the map nothing covers. */

@@ -5,8 +5,13 @@
 	import DesignIcon from '#lib/components/DesignIcon.svelte';
 	import { matchHighlightRange, type SearchRow } from '#lib/utils/search-suggestions.js';
 
-	type Props = SearchRow & { query?: string; onpick?: () => void };
-	let { value, category, secondary, href, query = '', onpick }: Props = $props();
+	type Props = SearchRow & {
+		query?: string;
+		onpick?: () => void;
+		/** Fills a field instead of opening the page. */
+		onchoose?: (row: { href: string; value: string }) => void;
+	};
+	let { value, category, secondary, href, query = '', onpick, onchoose }: Props = $props();
 
 	const ICONS: Partial<Record<SearchRow['category'], string>> = {
 		building: 'building',
@@ -40,7 +45,11 @@
 	</span>
 {/snippet}
 
-{#if href}
+{#if href && onchoose}
+	<button type="button" class="suggestion" onclick={() => onchoose({ href, value })}>
+		{@render content()}
+	</button>
+{:else if href}
 	<a class="suggestion" {href} onclick={onpick}>{@render content()}</a>
 {:else}
 	<!-- A class with no room yet has nowhere to go. -->
@@ -56,6 +65,12 @@
 		min-height: 3rem;
 		padding: 0.5rem 0.25rem;
 		border-radius: 0.5rem;
+	}
+
+	button {
+		width: 100%;
+		text-align: left;
+		cursor: pointer;
 	}
 
 	.suggestion:hover {

@@ -10,7 +10,12 @@
 	import MobileBottomNav from '#lib/components/map-chrome/MobileBottomNav.svelte';
 	import MapHome from '#lib/components/map-chrome/MapHome.svelte';
 	import Search from '#lib/components/new/Search.svelte';
-	import { getEscapeActions, getMapStore, getSheetStore } from '#lib/utils/context.js';
+	import {
+		getDirectionsStore,
+		getEscapeActions,
+		getMapStore,
+		getSheetStore
+	} from '#lib/utils/context.js';
 	import { activeMapFilter, mapView } from '#lib/utils/map/map-filters.js';
 	import ContributionReward from './ContributionReward.svelte';
 	import UIMap from './Map.svelte';
@@ -21,6 +26,7 @@
 	const escapeActionStack = getEscapeActions();
 	const sheet = getSheetStore();
 	const map = getMapStore();
+	const directions = getDirectionsStore();
 	const view = $derived(mapView(page.route.id));
 	let stripHeight = $state(0);
 	let homeHeight = $state(0);
@@ -53,6 +59,7 @@
 	<div
 		class="stage"
 		class:at-place={view === 'place'}
+		class:map-in-use={directions.navigating || directions.onMap}
 		class:no-search={view !== 'home' && view !== 'list'}
 		class:sheet-open={view !== 'home' && view !== 'screen'}
 		style:--home-height="{view === 'home' ? homeHeight : 0}px"
@@ -189,6 +196,13 @@
 		/* The strip above an open sheet is for looking at the map. */
 		.sheet-open .controls {
 			visibility: hidden;
+		}
+
+		.map-in-use .controls {
+			top: calc(var(--sheet-top, 60dvh) - 0.75rem);
+			bottom: auto;
+			visibility: visible;
+			translate: 0 -100%;
 		}
 
 		.sheet-open .credits {

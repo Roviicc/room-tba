@@ -1,7 +1,7 @@
 <script lang="ts">
 	import LoadingIndicator from '#lib/components/LoadingIndicator.svelte';
 	import { getClassSuggestions, getUnionSuggestions } from '#lib/functions/search.remote.js';
-	import { getSavedPlacesStore, getSearchInfo, getTermStore } from '#lib/utils/context.js';
+	import { getSavedPlacesStore, getTermStore } from '#lib/utils/context.js';
 	import { searchTrail } from '#lib/utils/makiling-trail.js';
 	import {
 		classSuggestions,
@@ -10,14 +10,21 @@
 		normalizeCourseQuery,
 		type SearchRow
 	} from '#lib/utils/search-suggestions.js';
+	import { pointOfPage } from '#lib/utils/entity/page-point.js';
 	import type { EntityType } from '#lib/utils/types.js';
 	import Suggestion from './Suggestion.svelte';
 
-	/** `query` is what the field says now; the store follows after a pause. */
-	type Props = { query: string; onpick?: () => void };
-	let { query, onpick }: Props = $props();
+	type Props = {
+		/** What the field says now. */
+		query: string;
+		/** What to look up: the same, after a pause in typing. */
+		text: string;
+		onpick?: () => void;
+		/** Fills a field: only places to go to or from are offered. */
+		onchoose?: (row: { href: string; value: string }) => void;
+	};
+	let { query, text, onpick, onchoose }: Props = $props();
 
-	const searchInfo = getSearchInfo();
 	const termStore = getTermStore();
 	const savedPlaces = getSavedPlacesStore();
 	const SAVED_PREVIEW = 5;
@@ -50,8 +57,11 @@
 		);
 	}
 
-	const text = $derived(searchInfo.isSearchMode() ? searchInfo.queryValue.trim() : '');
 	const waiting = $derived(query !== text);
+	const offered = (rows: SearchRow[]) =>
+		onchoose ? rows.filter(({ href }) => href && pointOfPage(href)) : rows;
+	const saved = $derived(savedPlaces.saved.filter(({ href }) => !onchoose || pointOfPage(href)));
+	const recent = $derived(savedPlaces.recent.filter(({ href }) => !onchoose || pointOfPage(href)));
 
 	async function search(text: string) {
 		const trail: SearchRow[] = searchTrail(text)
@@ -63,9 +73,9 @@
 				href: `/map/trail?trail=${hit.target}`
 			}));
 		const [places, sections] = await Promise.all([entities(text), classes(text)]);
-		const found = [...places, ...sections, ...trail];
+		const found = offered([...places, ...sections, ...trail]);
 		const stem = found.length === 0 ? closeMatchQuery(text) : null;
-		return { found, close: stem ? await entities(stem) : [] };
+		return { found, close: stem ? offered(await entities(stem)) : [] };
 	}
 </script>
 
@@ -73,22 +83,34 @@
 	<p class="status"><LoadingIndicator label="Searching…" /></p>
 {/snippet}
 
-{#if query === '' || !searchInfo.isSearchMode()}
-	{#if savedPlaces.saved.length > 0}
+{#if query === ''}
+	{#if saved.length > 0}
 		<h2>Saved</h2>
-		{#each savedPlaces.saved.slice(0, SAVED_PREVIEW) as place (place.href)}
-			<Suggestion category={kindOf(place.href)} value={place.label} href={place.href} {onpick} />
+		{#each saved.slice(0, SAVED_PREVIEW) as place (place.href)}
+			<Suggestion
+				category={kindOf(place.href)}
+				value={place.label}
+				href={place.href}
+				{onpick}
+				{onchoose}
+			/>
 		{/each}
 	{/if}
-	{#if savedPlaces.recent.length > 0}
+	{#if recent.length > 0}
 		<div class="head">
 			<h2>Recent</h2>
 			<button type="button" onclick={() => savedPlaces.clearRecent()}>Clear</button>
 		</div>
-		{#each savedPlaces.recent as place (place.href)}
-			<Suggestion category={kindOf(place.href)} value={place.label} href={place.href} {onpick} />
+		{#each recent as place (place.href)}
+			<Suggestion
+				category={kindOf(place.href)}
+				value={place.label}
+				href={place.href}
+				{onpick}
+				{onchoose}
+			/>
 		{/each}
-	{:else if savedPlaces.saved.length === 0}
+	{:else if saved.length === 0}
 		<p class="status">
 			Search a room code like ICS MH1, a building, dorm, office, student org, or event.
 		</p>
@@ -106,7 +128,7 @@
 			{#each groupSuggestions(found, text) as group (group.label)}
 				{#if group.label}<h2 class="group">{group.label}</h2>{/if}
 				{#each group.items as row, i (i)}
-					<Suggestion {...row} query={text} {onpick} />
+					<Suggestion {...row} query={text} {onpick} {onchoose} />
 				{/each}
 			{/each}
 		{:else}
@@ -119,7 +141,7 @@
 				</p>
 			</div>
 			{#each close as row (row.href)}
-				<Suggestion {...row} {onpick} />
+				<Suggestion {...row} {onpick} {onchoose} />
 			{/each}
 		{/if}
 	</svelte:boundary>

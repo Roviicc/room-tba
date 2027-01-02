@@ -16,6 +16,8 @@ export default class UserLocation {
 	deviceHeading: number | null = $state(null);
 	heading: number | null = $derived(this.deviceHeading ?? this.bearing);
 	isTracking: boolean = $state(false);
+	/** Why there is no location, until the next try. */
+	failure: string | null = $state(null);
 	followMode: 'off' | 'follow' | 'heading' = $state('off');
 	destination: [number, number] | null = $state(null);
 	routeOrigin: [number, number] | null = $state(null);
@@ -30,7 +32,7 @@ export default class UserLocation {
 	private announcedGoodFix = false;
 	private announcedApproximateFix = false;
 
-	constructor () {
+	constructor() {
 		this.toastStore = getToast();
 		this.map = getMapStore();
 	}
@@ -58,21 +60,20 @@ export default class UserLocation {
 		}
 
 		this.isTracking = true;
+		this.failure = null;
 		this.startHeading();
 		this.announcedGoodFix = false;
 		this.announcedApproximateFix = false;
-		this.toastStore.show('Requesting location access...', 'info');
 
 		this.watchId = navigator.geolocation.watchPosition(
 			(position) => {
-				console.log(position);
 				const { longitude, latitude, heading, accuracy } = position.coords;
 
 				// if (!this.isWithinBounds(longitude, latitude)) {
 				// 	/* toastStore.show(
-                //         'You appear to be outside the UPLB Campus. Location features are limited to the campus area.',
-                //         'error'
-                //     ); */
+				//         'You appear to be outside the UPLB Campus. Location features are limited to the campus area.',
+				//         'error'
+				//     ); */
 				// 	this.stopTracking();
 				// 	// console.log("within bounds");
 				// 	return;
@@ -113,6 +114,7 @@ export default class UserLocation {
 						msg = 'Location request timed out.';
 						break;
 				}
+				this.failure = msg;
 				this.toastStore.show(msg, 'error');
 				this.stopTracking();
 			},

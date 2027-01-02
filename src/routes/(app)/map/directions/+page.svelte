@@ -1,150 +1,137 @@
 <script lang="ts">
-	import { afterNavigate, goto } from '$app/navigation';
-	import { navigating, page } from '$app/state';
-	import { resolve } from '$app/paths';
-	import { onMount } from 'svelte';
+	import { onDestroy } from 'svelte';
 	import InfoPanel from '#lib/components/new/InfoPanel.svelte';
-	import { getJeepRide, getWalkingRoute } from '#lib/functions/directions.remote.js';
-	import { getMapStore, getUserLocation } from '#lib/utils/context.js';
-	import JeepLegs from './JeepLegs.svelte';
-	import { routeLegs, usesJeep } from './legs.js';
-	import { directionsRequest } from './point.js';
-	import StartPicker from './StartPicker.svelte';
+	import { getRoomById } from '#lib/functions/rooms.remote.js';
+	import {
+		getDirectionsStore,
+		getMapStore,
+		getSearchInfo,
+		getUserLocation
+	} from '#lib/utils/context.js';
+	import { pointsBounds } from '#lib/utils/map/map-fit.js';
+	import NavigationBanner from './NavigationBanner.svelte';
+	import NavigationBar from './NavigationBar.svelte';
+	import { Navigation } from './navigation.svelte.js';
+	import PickerPin from './PickerPin.svelte';
+	import TripFields from './TripFields.svelte';
+	import TripPanel from './TripPanel.svelte';
+	import { Trip } from './trip.svelte.js';
+	import type { Way } from './trip.js';
 
+	const directions = getDirectionsStore();
 	const map = getMapStore();
 	const userLocation = getUserLocation();
-	const request = $derived(directionsRequest(page.url.searchParams, userLocation.coords));
+	const trip = new Trip();
 
-	afterNavigate(fitRoute);
+	/** What stands over the panel: the From and To card, or the banner. */
+	let topHeight = $state(0);
+	let current = $state.raw<Awaited<ReturnType<Trip['plan']>>>(null);
+	const way = $derived(current?.selected ?? null);
+	const roomId = $derived(
+		trip.ends && 'type' in trip.ends.to && trip.ends.to.type === 'room'
+			? String(trip.ends.to.id)
+			: null
+	);
+	const nav = new Navigation(() => ({
+		way: way as Way,
+		places: current?.places ?? []
+	}));
 
-	onMount(async () => {
-		if (navigating.type) return;
-		await fitRoute();
+	// The place it was opened from is no longer the one thing on the map.
+	getSearchInfo().clearSearch();
+	onDestroy(directions.reset);
+
+	function frame() {
+		const points = way?.legs.flatMap((leg) => leg.coordinates) ?? [];
+		const ends = (current?.places ?? []).map(({ lat, lon }): [number, number] => [lon, lat]);
+		const bounds = pointsBounds([...points, ...ends]);
+		if (bounds) map.fitBounds(bounds, { maxZoom: 18, top: topHeight + 56 });
+	}
+
+	// Once per plan, so going back to it or adding a stop shows all of it.
+	let framed: string | null = null;
+	$effect(() => {
+		if (!way || directions.navigating || directions.onMap) return;
+		const key = JSON.stringify([
+			way.id,
+			Math.round(way.meters),
+			current?.places.map((p) => p.name)
+		]);
+		if (framed === key || !map.getRawInstance()) return;
+		// The sheet settles first, or what it covers is counted wrong.
+		const timer = setTimeout(() => {
+			framed = key;
+			frame();
+		}, 180);
+		return () => clearTimeout(timer);
 	});
 
-	async function fitRoute() {
-		if (!request) return;
-		const { from, to, plan } = await getWalkingRoute(request);
-		if (plan.status !== 'ok') return;
-		const jeep = await getJeepRide(request);
-		const line = routeLegs(
-			from,
-			to,
-			plan.route.coordinates,
-			usesJeep(page.url.searchParams, jeep) ? jeep : null
-		).flatMap((leg) => leg.coordinates);
-		const lons = line.map(([lon]) => lon);
-		const lats = line.map(([, lat]) => lat);
-		map.fitBounds([
-			[Math.min(...lons), Math.min(...lats)],
-			[Math.max(...lons), Math.max(...lats)]
-		]);
+	function start() {
+		directions.start();
+		recenter();
 	}
 
-	function setFrom(value: string | null) {
-		const params = new URLSearchParams(page.url.search);
-		if (value) params.set('from', value);
-		else params.delete('from');
-		goto(`${resolve('/map/directions')}?${params}`, { replaceState: true });
+	function recenter() {
+		userLocation.followMode = 'off';
+		userLocation.cycleFollow(map);
 	}
 
-	function setMode(mode: 'walk' | null) {
-		const params = new URLSearchParams(page.url.search);
-		if (mode) params.set('mode', mode);
-		else params.delete('mode');
-		goto(`${resolve('/map/directions')}?${params}`, { replaceState: true });
+	function exit() {
+		userLocation.followMode = 'off';
+		directions.reset();
+		frame();
 	}
-
-	function useMyLocation() {
-		userLocation.requestLocation();
-		setFrom(null);
-	}
-
-	const NOTES = {
-		'origin-off-network':
-			"The starting point is outside the mapped campus paths, so we can't plan this trip.",
-		'destination-off-network':
-			"That destination is outside the mapped campus paths, so we can't plan this trip.",
-		'no-route': 'No campus path connects these two points. It may still be walkable.'
-	};
 </script>
 
-<InfoPanel>
-	<div class="flex flex-col gap-3 p-6">
-		<h2 class="text-2xl font-semibold">Directions</h2>
-		{#if !page.url.searchParams.get('to')}
-			<p class="text-sm">Open a place and choose Directions to plan a walk there.</p>
+<div class="trip" style:--search-block="{topHeight + 12}px">
+	{#if directions.navigating && way && current}
+		<svelte:boundary>
+			{#snippet pending()}{/snippet}
+			{#snippet failed()}{/snippet}
+			{@const room = roomId ? await getRoomById(roomId) : null}
+			<NavigationBanner
+				{nav}
+				{room}
+				destination={current.places.at(-1)?.name ?? 'your destination'}
+				onoverview={() => {
+					userLocation.followMode = 'off';
+					frame();
+				}}
+				onrecenter={recenter}
+				bind:height={topHeight}
+			/>
+			<InfoPanel>
+				<NavigationBar
+					{nav}
+					{room}
+					onexit={exit}
+					onreroute={() => {
+						directions.restart();
+						void trip.set('from', null);
+					}}
+					onwalk={way.id === 'jeep'
+						? () => {
+								directions.restart();
+								void trip.choose('walk');
+							}
+						: undefined}
+				/>
+			</InfoPanel>
+		</svelte:boundary>
+	{:else}
+		{#if directions.onMap}
+			<PickerPin />
 		{:else}
-			<p class="text-sm text-neutral-700">
-				To <span class="font-semibold"
-					>{page.url.searchParams.get('name') || 'your destination'}</span
-				>
-			</p>
-			<StartPicker onpick={setFrom} />
-			<button
-				type="button"
-				class="cursor-pointer self-start text-sm text-blue-700 underline"
-				onclick={useMyLocation}
-			>
-				Use my location
-			</button>
-			{#if !request}
-				<p class="text-sm">Choose a starting point or share your location.</p>
-			{:else}
-				<svelte:boundary>
-					{#snippet failed()}
-						<p class="text-sm">Couldn't plan this route.</p>
-					{/snippet}
-					{#snippet pending()}
-						<p class="text-sm">Planning...</p>
-					{/snippet}
-					{@const { from, to, plan } = await getWalkingRoute(request)}
-					{#if plan.status === 'ok'}
-						{@const jeep = await getJeepRide(request)}
-						{@const byJeep = usesJeep(page.url.searchParams, jeep)}
-						{#if jeep}
-							<div class="flex gap-2 text-sm">
-								<button
-									type="button"
-									class="cursor-pointer rounded-lg border px-3 py-2 aria-pressed:border-blue-700 aria-pressed:bg-blue-50"
-									aria-pressed={byJeep}
-									onclick={() => setMode(null)}
-								>
-									{Math.max(1, Math.round(jeep.seconds / 60))} min by jeep
-								</button>
-								<button
-									type="button"
-									class="cursor-pointer rounded-lg border px-3 py-2 aria-pressed:border-blue-700 aria-pressed:bg-blue-50"
-									aria-pressed={!byJeep}
-									onclick={() => setMode('walk')}
-								>
-									{Math.max(1, Math.round(plan.route.seconds / 60))} min walk
-								</button>
-							</div>
-						{/if}
-						{#if jeep && byJeep}
-							<JeepLegs {jeep} from={from.name} to={to.name} />
-						{:else}
-							<p class="text-lg font-semibold">
-								{Math.max(1, Math.round(plan.route.seconds / 60))} min walk
-								<span class="text-sm font-normal text-neutral-700">
-									{Math.round(plan.route.meters)} m
-								</span>
-							</p>
-							<p class="text-sm text-neutral-700">{from.name} to {to.name}</p>
-						{/if}
-						<button
-							type="button"
-							class="cursor-pointer self-start text-sm text-blue-700 underline"
-							onclick={fitRoute}
-						>
-							Show route on map
-						</button>
-					{:else}
-						<p class="text-sm">{NOTES[plan.status]}</p>
-					{/if}
-				</svelte:boundary>
-			{/if}
+			<TripFields {trip} bind:height={topHeight} />
 		{/if}
-	</div>
-</InfoPanel>
+		<InfoPanel>
+			<TripPanel {trip} onplan={(plan) => (current = plan)} onstart={start} />
+		</InfoPanel>
+	{/if}
+</div>
+
+<style>
+	.trip {
+		display: contents;
+	}
+</style>

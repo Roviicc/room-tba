@@ -166,7 +166,11 @@
 			bind:this={suggestionsEl}
 			onmousedown={(event) => event.preventDefault()}
 		>
-			<Suggestions query={draft.trim()} onpick={dismiss} />
+			<Suggestions
+				query={searchInfo.isSearchMode() ? draft.trim() : ''}
+				text={searchInfo.isSearchMode() ? searchInfo.queryValue.trim() : ''}
+				onpick={dismiss}
+			/>
 		</div>
 	{:else if view === 'home' || view === 'list'}
 		<div class="filters"><MapFilterChips /></div>

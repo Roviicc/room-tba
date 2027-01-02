@@ -39,8 +39,12 @@
 
 	const sheet = getSheetStore();
 	let container = $state<HTMLDivElement | null>(null);
-	/** One place is the point: the rest step back to dots. */
-	const othersAsDots = $derived(mapView(page.route.id) === 'place' && searchInfo.hasActiveResult());
+	/** One place, or a trip, is the point: the rest step back to dots. */
+	const othersAsDots = $derived.by(() => {
+		const view = mapView(page.route.id);
+		if (view === 'trip') return page.url.searchParams.has('to');
+		return view === 'place' && searchInfo.hasActiveResult();
+	});
 	let pinGroups = new Map<Element, HTMLElement[]>();
 	let frame = 0;
 
