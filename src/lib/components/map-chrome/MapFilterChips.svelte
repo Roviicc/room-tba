@@ -2,13 +2,24 @@
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import DesignIcon from '#lib/components/DesignIcon.svelte';
-	import { getMapToolsStore, getSheetStore } from '#lib/utils/context.js';
+	import { getLayersStore, getMapToolsStore, getSheetStore } from '#lib/utils/context.js';
 	import { pageScrollTarget, scrollEdges, wheelToHorizontal } from '#lib/utils/h-scroll.js';
 	import { activeMapFilter, MAP_FILTERS } from '#lib/utils/map/map-filters.js';
 
 	const sheet = getSheetStore();
 	const mapToolsStore = getMapToolsStore();
 	const active = $derived(activeMapFilter());
+
+	const layers = getLayersStore();
+	/** Drawn on the map for as long as they stay on, each with its way back. */
+	const layersOn = $derived([
+		...(layers.jeeps
+			? [{ label: 'Jeep routes', icon: 'jeepney', off: () => (layers.jeeps = false) }]
+			: []),
+		...(layers.myClasses
+			? [{ label: 'My classes', icon: 'class', off: () => (layers.myClasses = false) }]
+			: [])
+	]);
 
 	let scroller = $state<HTMLDivElement | null>(null);
 	let canScrollMore = $state(false);
@@ -38,7 +49,7 @@
 	$effect(() => {
 		const el = scroller;
 		if (!el) return;
-		void active;
+		void [active, layersOn];
 		syncScrollMore();
 		const ro = new ResizeObserver(syncScrollMore);
 		ro.observe(el);
@@ -104,6 +115,25 @@
 				<span class="map-filter-chips__icon"><DesignIcon name="close" size={18} /></span>
 				Clear
 			</a>
+		{:else if layersOn.length > 0 && !active}
+			{#each layersOn as layer (layer.label)}
+				<button
+					type="button"
+					class="map-filter-chips__chip map-filter-chips__chip--active"
+					onclick={() => mapToolsStore.show('layers')}
+				>
+					<DesignIcon name={layer.icon} size={18} />
+					{layer.label}
+				</button>
+			{/each}
+			<button
+				type="button"
+				class="map-filter-chips__chip"
+				onclick={() => layersOn.forEach((layer) => layer.off())}
+			>
+				<span class="map-filter-chips__icon"><DesignIcon name="close" size={18} /></span>
+				{layersOn.length > 1 ? 'Clear all' : 'Clear'}
+			</button>
 		{:else}
 			{#each MAP_FILTERS as chip (chip.id)}
 				<a
@@ -116,6 +146,18 @@
 					{chip.label}
 				</a>
 			{/each}
+			<button
+				type="button"
+				class="map-filter-chips__chip"
+				class:map-filter-chips__chip--active={mapToolsStore.open && mapToolsStore.page === 'more'}
+				data-more-filters
+				aria-haspopup="dialog"
+				aria-expanded={mapToolsStore.open && mapToolsStore.page === 'more'}
+				onclick={() => mapToolsStore.toggle('more')}
+			>
+				<span class="map-filter-chips__icon"><DesignIcon name="more" size={18} /></span>
+				More
+			</button>
 		{/if}
 	</div>
 	{#if canScrollMore}

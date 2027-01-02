@@ -26,6 +26,7 @@
 		TerrainStore,
 		TravelTimeStore
 	} from '#lib/stores/new/map/map-stores.svelte.js';
+	import { registerMapMode } from '#lib/stores/map/map-modes.js';
 	import FloatingControlPanelStore from '#lib/stores/new/ui/FloatingControlPanelStore.svelte.js';
 	import UserLocation from '#lib/stores/new/map/UserLocation.svelte.js';
 	import OfflineStore from '#lib/stores/new/data/OfflineStore.svelte.js';
@@ -52,6 +53,7 @@
 		initMapEditStore,
 		initMapTypeStore,
 		initSheetStore,
+		initLayersStore,
 		initDirectionsStore,
 		initThemeStore,
 		getToast,
@@ -75,6 +77,7 @@
 	import ManageUsersModal from '#lib/components/modal/ManageUsersModal.svelte';
 	import ToastStore from '#lib/stores/new/ui/ToastStore.svelte.js';
 	import DirectionsStore from '#lib/stores/new/map/DirectionsStore.svelte.js';
+	import LayersStore from '#lib/stores/new/map/LayersStore.svelte.js';
 	import SheetStore from '#lib/stores/new/ui/SheetStore.svelte.js';
 	import ThemeStore from '#lib/stores/new/ui/ThemeStore.svelte.js';
 	import EscapeActions from '#lib/stores/new/ui/EscapeActionStack.svelte.js';
@@ -138,9 +141,10 @@
 	initEscapeActions(new EscapeActions());
 	initMapStore(new MapStore(initSheetStore(new SheetStore())));
 	initDirectionsStore(new DirectionsStore());
-	initTravelTimeStore(new TravelTimeStore());
+	initLayersStore(new LayersStore());
+	registerMapMode('travel-time', initTravelTimeStore(new TravelTimeStore()));
 	initMapToolsStore(new MapToolsStore());
-	initMeasureRouteStore(new MeasureRouteStore());
+	registerMapMode('measure', initMeasureRouteStore(new MeasureRouteStore()));
 	initTerrainStore(new TerrainStore());
 	initFloatingControlPanelStore(new FloatingControlPanelStore());
 	initUserLocation(new UserLocation());

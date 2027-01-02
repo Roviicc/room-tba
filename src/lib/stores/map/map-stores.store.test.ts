@@ -17,11 +17,18 @@ describe('MapToolsStore', () => {
 		expect(store.open).toBe(false);
 	});
 
-	test('openSection sets active section and expands it', () => {
-		store.openSection('terrain');
+	test('toggling another page switches to it', () => {
+		store.toggle('layers');
+		store.toggle('more');
 		expect(store.open).toBe(true);
-		expect(store.activeSection).toBe('terrain');
-		expect(store.expandedSections.has('terrain')).toBe(true);
+		expect(store.page).toBe('more');
+	});
+
+	test('a group counts as open only while its list shows', () => {
+		store.show('group');
+		expect(store.groupOpen).toBe(true);
+		store.show('pins');
+		expect(store.groupOpen).toBe(false);
 	});
 });
 

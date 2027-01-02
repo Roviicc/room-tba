@@ -6,8 +6,9 @@
 	import { getWalkingRoute } from '#lib/functions/directions.remote.js';
 	import { getRoomIdByCode } from '#lib/functions/rooms.remote.js';
 	import { getPlannerStore, getTermStore, getUserLocation } from '#lib/utils/context.js';
+	import { dayRouteHref } from '#lib/utils/planner/class-route.js';
 	import { formatDuration } from '#lib/utils/campus/campus-route.js';
-	import { findNextClass, manilaMinutes } from '#lib/utils/planner/today-agenda.js';
+	import { buildAgenda, findNextClass, manilaMinutes } from '#lib/utils/planner/today-agenda.js';
 
 	const plannerStore = getPlannerStore();
 	const termStore = getTermStore();
@@ -20,6 +21,9 @@
 	});
 	const next = $derived(
 		findNextClass(plannerStore.activePlan?.sections ?? [], termStore.activeTerm, now)
+	);
+	const today = $derived(
+		buildAgenda(plannerStore.activePlan?.sections ?? [], { now, days: 1 })[0]?.entries ?? []
 	);
 	const startsIn = $derived.by(() => {
 		const minutes = next ? next.startMin - manilaMinutes(now) : 0;
@@ -39,7 +43,7 @@
 	}
 </script>
 
-{#snippet card(roomId: number | null, seconds: number | null)}
+{#snippet card(roomId: number | null, seconds: number | null, route: string | null)}
 	{#if next}
 		<Card class="next-class" aria-label="Next class">
 			<p class="when">
@@ -64,10 +68,12 @@
 						</Button>
 					</div>
 				{/if}
-				<Button kind="secondary" href="/map/today">
-					{#snippet icon()}<DesignIcon name="today-line" />{/snippet}
-					Today
-				</Button>
+				{#if route}
+					<Button kind="secondary" href={route} aria-label="Show today’s class route">
+						{#snippet icon()}<DesignIcon name="route" />{/snippet}
+						Route
+					</Button>
+				{/if}
 			</div>
 		</Card>
 	{/if}
@@ -75,10 +81,10 @@
 
 {#if next}
 	<svelte:boundary>
-		{#snippet pending()}{@render card(null, null)}{/snippet}
-		{#snippet failed()}{@render card(null, null)}{/snippet}
+		{#snippet pending()}{@render card(null, null, null)}{/snippet}
+		{#snippet failed()}{@render card(null, null, null)}{/snippet}
 		{@const roomId = next.roomCode ? await getRoomIdByCode(next.roomCode) : null}
-		{@render card(roomId, roomId ? await walk(roomId) : null)}
+		{@render card(roomId, roomId ? await walk(roomId) : null, await dayRouteHref(today))}
 	</svelte:boundary>
 {/if}
 

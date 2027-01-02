@@ -1,8 +1,8 @@
 <script lang="ts">
-	import type { ExpressionSpecification } from 'maplibre-gl';
 	import { GeoJSON, LineLayer, Marker } from 'svelte-maplibre';
 	import TripPin from '#lib/components/map/TripPin.svelte';
 	import { getDirectionsStore, getThemeStore } from '#lib/utils/context.js';
+	import { LINE_ROUND, LINE_WIDTH, RING_WIDTH } from '#lib/utils/map/line-style.js';
 	import { themeColor } from '#lib/utils/map/theme-color.js';
 	import type { Way } from './trip.js';
 	import { Trip } from './trip.svelte.js';
@@ -27,10 +27,6 @@
 				geometry: { type: 'LineString' as const, coordinates: leg.coordinates }
 			}))
 	});
-	/** A flat line over a ring, as thick as the roads it follows. */
-	const WIDTH: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 12, 4, 18, 7];
-	const RING: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], 12, 7, 18, 11];
-	const ROUND = { 'line-cap': 'round', 'line-join': 'round' } as const;
 </script>
 
 {#if trip.ends}
@@ -46,12 +42,12 @@
 					{#each ['walk', 'ride'] as const as kind (kind)}
 						<GeoJSON data={lines(other, kind)}>
 							<LineLayer
-								layout={ROUND}
-								paint={{ 'line-color': '#5f6b78', 'line-width': RING, 'line-opacity': 0.3 }}
+								layout={LINE_ROUND}
+								paint={{ 'line-color': '#5f6b78', 'line-width': RING_WIDTH, 'line-opacity': 0.3 }}
 							/>
 							<LineLayer
-								layout={ROUND}
-								paint={{ 'line-color': '#8e9aa8', 'line-width': WIDTH, 'line-opacity': 0.9 }}
+								layout={LINE_ROUND}
+								paint={{ 'line-color': '#8e9aa8', 'line-width': LINE_WIDTH, 'line-opacity': 0.9 }}
 								onclick={() => void trip.choose(other.id)}
 							/>
 						</GeoJSON>
@@ -59,26 +55,32 @@
 				{/each}
 			{/if}
 			<GeoJSON data={lines(way, 'ride')}>
-				<LineLayer layout={ROUND} paint={{ 'line-color': colors.ring, 'line-width': RING }} />
-				<LineLayer layout={ROUND} paint={{ 'line-color': ['get', 'color'], 'line-width': WIDTH }} />
+				<LineLayer
+					layout={LINE_ROUND}
+					paint={{ 'line-color': colors.ring, 'line-width': RING_WIDTH }}
+				/>
+				<LineLayer
+					layout={LINE_ROUND}
+					paint={{ 'line-color': ['get', 'color'], 'line-width': LINE_WIDTH }}
+				/>
 			</GeoJSON>
 			<!-- A walk is the app's maroon. Beside a ride in its own route color the
 			     walking parts turn into blue dots, the way transit maps mark them. -->
 			{#key withRide}
 				<GeoJSON data={lines(way, 'walk')}>
 					<LineLayer
-						layout={ROUND}
+						layout={LINE_ROUND}
 						paint={{
 							'line-color': colors.ring,
-							'line-width': RING,
+							'line-width': RING_WIDTH,
 							...(withRide ? { 'line-dasharray': [0, 1.08] } : {})
 						}}
 					/>
 					<LineLayer
-						layout={ROUND}
+						layout={LINE_ROUND}
 						paint={{
 							'line-color': withRide ? colors.you : colors.walk,
-							'line-width': WIDTH,
+							'line-width': LINE_WIDTH,
 							...(withRide ? { 'line-dasharray': [0, 1.7] } : {})
 						}}
 					/>

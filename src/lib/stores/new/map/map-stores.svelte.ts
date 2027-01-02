@@ -5,16 +5,15 @@ import {
 	DEFAULT_TERRAIN_EXAGGERATION,
 	TERRAIN_ENABLED
 } from '#lib/constants/map/terrain.js';
+import { THREE_D_PITCH } from '#lib/constants/map/dimension.js';
 import { dismissEphemeralOverlays } from '../../../utils/overlay-stack.js';
 import { deactivateMapModesExcept } from '../../map/map-modes.js';
-import type { MapToolsSection, TerrainStatus } from '../../store-types.js';
+import type { TerrainStatus } from '../../store-types.js';
+import type { WALK_LIMITS } from '#lib/constants/travel-modes.js';
 import { MediaQuery } from 'svelte/reactivity';
 import { untrack } from 'svelte';
 import { PHONE_SHEET_MEDIA } from '#lib/utils/bottom-sheet-snap.js';
 import type SheetStore from '../ui/SheetStore.svelte.js';
-// import { isMap2DPitch, THREE_D_PITCH } from '#lib/constants/map/dimension.js';
-// import { enterFlatMapDimension, enterTiltedMapDimension } from '#lib/utils/map/map-dimension-layers.js';
-// import { terrainStore } from '#lib/stores.svelte.js';
 
 type MarkerFilter = 'events' | 'buildings' | 'orgs' | 'places' | 'all';
 
@@ -124,6 +123,28 @@ export class MapStore {
 		});
 	}
 
+	/** Fits an area in what a tool's own panel leaves of the map. */
+	public fitBeside(bounds: maplibre.LngLatBoundsLike) {
+		const map = this.mapInstance;
+		if (!map) return;
+		requestAnimationFrame(() => {
+			const frame = map.getContainer().getBoundingClientRect();
+			const panel = document.querySelector('#map-tools-panel')?.getBoundingClientRect();
+			const phone = window.innerWidth < 768;
+			const gap = 16;
+			map.setPadding({ top: 0, right: 0, bottom: 0, left: 0 });
+			map.fitBounds(bounds, {
+				duration: 900,
+				padding: {
+					top: 64,
+					right: gap,
+					bottom: gap + (phone && panel ? Math.max(0, frame.bottom - panel.top) : 0),
+					left: gap + (!phone && panel ? panel.right : 0)
+				}
+			});
+		});
+	}
+
 	/** The middle of the part of the map nothing covers, in its pixels. */
 	public freeCenter(): [number, number] {
 		if (!this.mapInstance) return [0, 0];
@@ -177,18 +198,9 @@ export class MapStore {
 		return this.poiPinsZoomVisible;
 	}
 
-	public toggleDimension() {
-		if (!this.mapInstance) return;
-		// if (isMap2DPitch(this.mapInstance.getPitch())) {
-		// 	this.mapInstance.easeTo({ pitch: THREE_D_PITCH, duration: 400 });
-		// 	this.mapInstance.once('moveend', () => enterTiltedMapDimension(this.mapInstance as maplibre.Map, terrainStore.enabled));
-		// 	return;
-		// }
-		// enterFlatMapDimension(this.mapInstance, terrainStore.enabled);
-		// Pitch only: dropping to 2D used to also snap the bearing to north, which
-		// threw away a rotation the user set on purpose. The compass button is the
-		// control that resets north.
-		this.mapInstance.easeTo({ pitch: 0, duration: 400 });
+	/** Tilt the map to see buildings in 3D, or lay it flat. Its turn is kept. */
+	public setTilted(tilted: boolean) {
+		this.mapInstance?.easeTo({ pitch: tilted ? THREE_D_PITCH : 0, duration: 400 });
 	}
 
 	public resetNorth() {
@@ -201,40 +213,46 @@ export class MapStore {
 	}
 }
 
-export class MapToolsStore {
-	open = $state(false);
-	activeSection: MapToolsSection | null = $state('view');
-	expandedSections = $state<Set<MapToolsSection>>(new Set(['view']));
+/** What the one floating panel by the Layers button shows. */
+export type MapPanelPage =
+	| 'layers'
+	| 'pins'
+	| 'tools'
+	| 'camera'
+	| 'classes'
+	| 'more'
+	| 'walking'
+	| 'measure'
+	| 'group';
 
-	toggle = () => {
-		const next = !this.open;
-		if (next) dismissEphemeralOverlays();
-		this.open = next;
-		if (this.open && this.activeSection === null) {
-			this.activeSection = 'view';
-		}
+/** Places one pin speaks for, listed when zooming in can't separate them. */
+export type PinGroup = {
+	places: { id: number; label: string; kind: string; icon: string; open: () => void }[];
+	tone: string;
+	at: { lat: number; lng: number };
+	/** Where its pin stands on screen. */
+	screen: { x: number; y: number };
+};
+
+export class MapToolsStore {
+	group: PinGroup | null = $state.raw(null);
+	open = $state(false);
+	page: MapPanelPage = $state('layers');
+	groupOpen = $derived(this.open && this.page === 'group');
+
+	show = (page: MapPanelPage) => {
+		dismissEphemeralOverlays();
+		this.page = page;
+		this.open = true;
+	};
+
+	toggle = (page: MapPanelPage = 'layers') => {
+		if (this.open && this.page === page) this.open = false;
+		else this.show(page);
 	};
 
 	close = () => {
 		this.open = false;
-	};
-
-	openSection = (section: MapToolsSection) => {
-		dismissEphemeralOverlays();
-		this.activeSection = section;
-		this.expandedSections = new Set(this.expandedSections).add(section);
-		this.open = true;
-	};
-
-	toggleSection = (section: MapToolsSection) => {
-		const next = new Set(this.expandedSections);
-		if (next.has(section)) {
-			next.delete(section);
-		} else {
-			next.add(section);
-		}
-		this.expandedSections = next;
-		this.activeSection = section;
 	};
 }
 
@@ -307,13 +325,32 @@ export class TerrainStore {
  * by walking minutes from that point. Owns map clicks, so it registers as an
  * exclusive map mode. Engine work happens in Map.svelte; this holds UI state.
  */
+type ToolPoint = { lat: number; lng: number; label: string };
+
+/** A building or dorm within reach of the walking-time start. */
+export type ReachedPlace = {
+	kind: 'building' | 'dorm';
+	name: string;
+	lat: number;
+	lng: number;
+	minutes: number;
+};
+
 export class TravelTimeStore {
 	active: boolean = $state(false);
-	origin: { lat: number; lng: number } | null = $state(null);
-	status: 'idle' | 'loading' | 'ready' | 'error' = $state('idle');
+	origin: ToolPoint | null = $state(null);
+	/** Waiting for a place to start from: the next tap on the map is it. */
+	choosing: boolean = $state(false);
+	limit: (typeof WALK_LIMITS)[number] = $state(10);
+	/** "outside": the start is too far from any path we know. */
+	status: 'idle' | 'loading' | 'ready' | 'error' | 'outside' = $state('idle');
+	reached: ReachedPlace[] = $state([]);
+	/** Bumped to load again after a failure. */
+	attempt: number = $state(0);
 
 	enable = () => {
 		this.active = true;
+		this.choosing = this.origin === null;
 		deactivateMapModesExcept('travel-time');
 		dismissEphemeralOverlays();
 	};
@@ -321,16 +358,14 @@ export class TravelTimeStore {
 	disable = () => {
 		this.active = false;
 		this.origin = null;
+		this.choosing = false;
+		this.reached = [];
 		this.status = 'idle';
 	};
 
-	toggle = () => {
-		if (this.active) this.disable();
-		else this.enable();
-	};
-
-	setOrigin = (lat: number, lng: number) => {
-		this.origin = { lat, lng };
+	setOrigin = (lat: number, lng: number, label = 'Dropped pin') => {
+		this.origin = { lat, lng, label };
+		this.choosing = false;
 	};
 }
 
@@ -348,18 +383,22 @@ const emptySummaries = (): MeasureSummaries => ({
 });
 
 /**
- * Measure-route tool (#848): tap to drop waypoints, legs snap to shortest
- * paths on the walk graph, and the bottom card shows walk/cycle/drive times.
- * Engine work happens in Map.svelte; this holds waypoints + computed legs.
+ * Measure-route tool (#848): each tap adds a point, legs follow the shortest
+ * paths on the walk graph, and the panel shows walk, cycle and car times.
+ * Engine work happens in Map.svelte; this holds the points and their legs.
  */
 export class MeasureRouteStore {
 	active: boolean = $state(false);
-	waypoints: { lat: number; lng: number }[] = $state([]);
-	/** Waypoints snapped to graph nodes (same order), set after computing. */
-	snapped: { lat: number; lng: number }[] = $state([]);
+	waypoints: ToolPoint[] = $state([]);
 	mode: 'walk' | 'cycle' | 'drive' = $state('walk');
 	summaries: MeasureSummaries = $state(emptySummaries());
 	loadFailed: boolean = $state(false);
+	/** The point open for changes. */
+	selected: number | null = $state(null);
+	/** The next tap moves that point instead of adding one. */
+	moving: boolean = $state(false);
+	/** The last point is too far from any path we know. */
+	outside: boolean = $state(false);
 
 	enable = () => {
 		this.active = true;
@@ -372,35 +411,45 @@ export class MeasureRouteStore {
 		this.clear();
 	};
 
-	toggle = () => {
-		if (this.active) this.disable();
-		else this.enable();
-	};
-
-	addWaypoint = (lat: number, lng: number) => {
-		this.waypoints = [...this.waypoints, { lat, lng }];
+	/** A tap: a new point, or the new place of the one being moved. */
+	addWaypoint = (lat: number, lng: number, label = '') => {
+		const point = { lat, lng, label };
+		if (this.moving && this.selected !== null) {
+			this.waypoints = this.waypoints.map((old, i) => (i === this.selected ? point : old));
+			this.moving = false;
+			return;
+		}
+		this.selected = null;
+		this.waypoints = [...this.waypoints, point];
 	};
 
 	removeWaypoint = (index: number) => {
 		this.waypoints = this.waypoints.filter((_, i) => i !== index);
+		this.select(null);
+	};
+
+	select = (index: number | null) => {
+		this.selected = index;
+		this.moving = false;
 	};
 
 	undo = () => {
 		this.waypoints = this.waypoints.slice(0, -1);
+		this.select(null);
 	};
 
 	clear = () => {
 		this.waypoints = [];
-		this.snapped = [];
 		this.summaries = emptySummaries();
+		this.outside = false;
+		this.select(null);
 	};
 
 	setMode = (mode: 'walk' | 'cycle' | 'drive') => {
 		this.mode = mode;
 	};
 
-	setResults = (snapped: { lat: number; lng: number }[], summaries: MeasureSummaries) => {
-		this.snapped = snapped;
+	setResults = (summaries: MeasureSummaries) => {
 		this.summaries = summaries;
 		this.loadFailed = false;
 	};

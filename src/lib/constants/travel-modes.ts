@@ -54,3 +54,6 @@ export const STOP_SNAP_TOLERANCE_METERS = 120;
 
 /** A ride that saves less than this isn't worth the wait. */
 export const MIN_RIDE_SAVING_SECONDS = 3 * 60;
+
+/** How far the walking-time tool looks, in minutes. */
+export const WALK_LIMITS = [5, 10, 15] as const;

@@ -9,13 +9,16 @@
 	import MapControlsStack from '#lib/components/map-chrome/MapControlsStack.svelte';
 	import MobileBottomNav from '#lib/components/map-chrome/MobileBottomNav.svelte';
 	import MapHome from '#lib/components/map-chrome/MapHome.svelte';
+	import MapToolsPanel from '#lib/components/map-tools/MapToolsPanel.svelte';
 	import Search from '#lib/components/new/Search.svelte';
 	import {
 		getDirectionsStore,
 		getEscapeActions,
 		getMapStore,
+		getMapToolsStore,
 		getSheetStore
 	} from '#lib/utils/context.js';
+	import { isMap2DPitch } from '#lib/constants/map/dimension.js';
 	import { activeMapFilter, mapView } from '#lib/utils/map/map-filters.js';
 	import ContributionReward from './ContributionReward.svelte';
 	import UIMap from './Map.svelte';
@@ -27,6 +30,20 @@
 	const sheet = getSheetStore();
 	const map = getMapStore();
 	const directions = getDirectionsStore();
+	const mapToolsStore = getMapToolsStore();
+
+	let pitch = $state(0);
+	$effect(() => {
+		const instance = map.getRawInstance();
+		if (!instance) return;
+		const sync = () => (pitch = instance.getPitch());
+		sync();
+		instance.on('pitch', sync);
+		return () => {
+			instance.off('pitch', sync);
+		};
+	});
+	const tilted = $derived(!isMap2DPitch(pitch));
 	const view = $derived(mapView(page.route.id));
 	let stripHeight = $state(0);
 	let homeHeight = $state(0);
@@ -60,6 +77,8 @@
 		class="stage"
 		class:at-place={view === 'place'}
 		class:map-in-use={directions.navigating || directions.onMap}
+		class:panel-open={mapToolsStore.open}
+		class:tool-on={mapToolsStore.open && ['walking', 'measure'].includes(mapToolsStore.page)}
 		class:no-search={view !== 'home' && view !== 'list'}
 		class:sheet-open={view !== 'home' && view !== 'screen'}
 		style:--home-height="{view === 'home' ? homeHeight : 0}px"
@@ -80,12 +99,13 @@
 					<DesignIcon name="back" size={22} />
 				</a>
 			{/if}
-			<div class="controls"><MapControlsStack /></div>
+			<div class="controls"><MapControlsStack {tilted} /></div>
 			<div class="credits"><MapAttribution /></div>
 			{#if view === 'home'}
 				<div class="home"><MapHome bind:height={homeHeight} /></div>
 			{/if}
 			{@render children()}
+			<MapToolsPanel {tilted} />
 		{/if}
 		<MapEditBar />
 		<ContributionReward />
@@ -126,6 +146,11 @@
 		min-height: 0;
 		padding: 0.75rem;
 		background: var(--theme-surface);
+	}
+
+	/* The map is showing one thing only. */
+	.tool-on :global(.filters) {
+		display: none;
 	}
 
 	.controls,
@@ -193,9 +218,28 @@
 			display: inline-flex;
 		}
 
+		/* One thing at a time on a phone: the panel, and the map above it. */
+		.panel-open :is(.home, .controls),
+		.panel-open :global(.search) {
+			visibility: hidden;
+		}
+
 		/* The strip above an open sheet is for looking at the map. */
 		.sheet-open .controls {
 			visibility: hidden;
+		}
+
+		/* A place keeps Layers, across from Back. */
+		.at-place .controls {
+			top: 1rem;
+			right: 1rem;
+			bottom: auto;
+			visibility: visible;
+		}
+
+		.at-place .controls :global(.map-ctrl:not(.map-ctrl--layers)),
+		.at-place .controls :global(.map-ctrl-zoom) {
+			display: none;
 		}
 
 		.map-in-use .controls {

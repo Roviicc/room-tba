@@ -1,11 +1,16 @@
 import { form, query } from '$app/server';
-import { RoomCreateSchema, RoomProposalSchema, TableIdSchema } from '#lib/schema/functions.js';
+import {
+	RoomCodesSchema,
+	RoomCreateSchema,
+	RoomProposalSchema,
+	TableIdSchema
+} from '#lib/schema/functions.js';
 import { buildingsTable, divisionsTable, roomsTable } from '#lib/server/db/schema.js';
 import { db } from '#lib/utils/db.js';
 import { error } from '@sveltejs/kit';
 import { createRoom, updateRoom, type RoomCreateInput } from '#lib/services/admin/actions.js';
 import { saveEntityCreate, saveEntityEdit } from '#lib/services/contribution/entity-edit.js';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import * as v from 'valibot';
 
 /** Every room in one building, with its division name. */
@@ -51,6 +56,14 @@ export const getRoomIdByCode = query(v.pipe(v.string(), v.maxLength(80)), async 
 		.where(eq(roomsTable.code, code));
 	return room?.id ?? null;
 });
+
+/** The buildings these rooms are in, each room's id with its code. */
+export const getBuildingsOfRooms = query(RoomCodesSchema, (codes) =>
+	db
+		.select({ id: roomsTable.id, code: roomsTable.code, buildingId: roomsTable.buildingId })
+		.from(roomsTable)
+		.where(inArray(roomsTable.code, codes))
+);
 
 /** One room by id. */
 export const getRoomById = query(TableIdSchema, async (id) => {

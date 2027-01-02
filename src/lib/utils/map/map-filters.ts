@@ -81,7 +81,8 @@ export function mapView(routeId: string | null): MapView {
 	return detail ? 'place' : 'list';
 }
 
-const PINNED: Partial<Record<MapFilterId, PinKind>> = {
+/** Lists whose places have pins of one kind. */
+export const PINNED: Partial<Record<MapFilterId, PinKind>> = {
 	buildings: 'building',
 	dorms: 'dorm',
 	food: 'food',

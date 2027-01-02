@@ -5,10 +5,23 @@
 	import { MediaQuery } from 'svelte/reactivity';
 	import DesignIcon from '#lib/components/DesignIcon.svelte';
 	import { CAMPUS_DEFAULT_CAMERA } from '#lib/constants/map/terrain.js';
-	import { getMapStore, getUserLocation } from '#lib/utils/context.js';
+	import {
+		getLayersStore,
+		getMapStore,
+		getMapToolsStore,
+		getMapTypeStore,
+		getUserLocation
+	} from '#lib/utils/context.js';
 
 	const map = getMapStore();
 	const userLocation = getUserLocation();
+	const layers = getLayersStore();
+	const mapType = getMapTypeStore();
+	const mapToolsStore = getMapToolsStore();
+	let { tilted }: { tilted: boolean } = $props();
+	const anyLayerOn = $derived(
+		tilted || mapType.type === 'satellite' || layers.myClasses || layers.jeeps || layers.trail
+	);
 	/** Null until the map reports its camera. */
 	let bearing = $state<number | null>(null);
 
@@ -59,6 +72,18 @@
 </script>
 
 <div class="map-controls-stack" aria-label="Map controls">
+	<button
+		type="button"
+		class="map-ctrl map-ctrl--layers"
+		class:map-ctrl--on={anyLayerOn}
+		aria-label="Layers"
+		title="Layers"
+		aria-haspopup="dialog"
+		aria-expanded={mapToolsStore.open && mapToolsStore.page !== 'more'}
+		onclick={() => mapToolsStore.toggle('layers')}
+	>
+		<DesignIcon name="layers" size={22} />
+	</button>
 	{#if turned}
 		<button
 			type="button"
@@ -137,6 +162,12 @@
 
 	.map-ctrl:hover {
 		background: var(--theme-soft);
+	}
+
+	.map-ctrl--on,
+	.map-ctrl--on:hover {
+		background: var(--theme-accent-fill);
+		color: #fff;
 	}
 
 	.map-ctrl:focus-visible {
