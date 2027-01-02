@@ -53,6 +53,7 @@
 		initMapEditStore,
 		initMapTypeStore,
 		initSheetStore,
+		initJeepStore,
 		initLayersStore,
 		initDirectionsStore,
 		initThemeStore,
@@ -77,6 +78,7 @@
 	import ManageUsersModal from '#lib/components/modal/ManageUsersModal.svelte';
 	import ToastStore from '#lib/stores/new/ui/ToastStore.svelte.js';
 	import DirectionsStore from '#lib/stores/new/map/DirectionsStore.svelte.js';
+	import JeepStore from '#lib/stores/new/map/JeepStore.svelte.js';
 	import LayersStore from '#lib/stores/new/map/LayersStore.svelte.js';
 	import SheetStore from '#lib/stores/new/ui/SheetStore.svelte.js';
 	import ThemeStore from '#lib/stores/new/ui/ThemeStore.svelte.js';
@@ -141,6 +143,7 @@
 	initEscapeActions(new EscapeActions());
 	initMapStore(new MapStore(initSheetStore(new SheetStore())));
 	initDirectionsStore(new DirectionsStore());
+	initJeepStore(new JeepStore());
 	initLayersStore(new LayersStore());
 	registerMapMode('travel-time', initTravelTimeStore(new TravelTimeStore()));
 	initMapToolsStore(new MapToolsStore());

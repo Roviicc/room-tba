@@ -205,6 +205,9 @@
 		bottom: 0;
 		left: 0;
 		z-index: 30;
+		/* Chromium leaves out the part of the map a solid bar covers, and takes it
+		   off the top instead of the bottom. */
+		opacity: 0.999;
 	}
 
 	@media (max-width: 47.99rem) and (min-height: 500.02px),

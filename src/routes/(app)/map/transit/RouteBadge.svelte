@@ -1,26 +1,61 @@
 <script lang="ts">
-	import { ROUTE_LINE_CODES, ROUTE_SIGNBOARDS } from '#lib/constants/map/jeepney-routes.js';
-	import { darkenForWhiteText } from '#lib/utils/color-contrast.js';
-	import { transitRouteKind } from '#lib/utils/transit/transit-route-kind.js';
-	import TransitSignboard from './TransitSignboard.svelte';
+	import type { JeepneyRoute } from '#lib/constants/map/jeepney-routes.js';
+	import { routeDisplay } from '#lib/utils/transit/transit-display.js';
+	import DesignIcon from '#lib/components/DesignIcon.svelte';
 
-	const { route }: { route: { id: string; name: string; color: string } } = $props();
+	type Props = {
+		route: JeepneyRoute;
+		/** Also show the line it has on the map. */
+		line?: boolean;
+	};
 
-	const codes = $derived(ROUTE_LINE_CODES[route.id]);
-	const signboard = $derived(ROUTE_SIGNBOARDS[route.id]);
+	let { route, line = false }: Props = $props();
+
+	const look = $derived(routeDisplay(route));
+	const DASHES = {
+		solid: undefined,
+		dashed: '10 7',
+		dotted: '0.1 7.5',
+		'dash-dot': '8 7 0.1 7'
+	};
 </script>
 
-<span class="mr-2 inline-flex shrink-0 gap-0.5 align-middle" aria-hidden="true">
-	{#if codes}
-		{#each codes as code (code)}
-			<span
-				class="rounded px-1.5 py-px text-[0.6875rem] font-extrabold tracking-wide text-white"
-				style:background-color={darkenForWhiteText(route.color)}>{code}</span
-			>
-		{/each}
-	{:else if signboard}
-		<TransitSignboard lines={signboard} kind={transitRouteKind(route)} small />
-	{:else}
-		<span class="size-2.5 rounded-full" style:background-color={route.color}></span>
+<span style:--route={look.color} aria-hidden="true">
+	<span class="tile"><DesignIcon name="jeepney" /></span>
+	{#if line}
+		<svg viewBox="0 0 36 4">
+			<path d="M2 2h32" stroke-dasharray={DASHES[look.line]} />
+		</svg>
 	{/if}
 </span>
+
+<style>
+	span {
+		flex: none;
+	}
+
+	.tile {
+		display: grid;
+		place-items: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		border-radius: 0.5rem;
+		background: var(--route);
+		color: #fff;
+	}
+
+	/* Half behind the tile, like a road it runs on. */
+	svg {
+		display: block;
+		width: 2.25rem;
+		height: 0.25rem;
+		overflow: visible;
+	}
+
+	path {
+		fill: none;
+		stroke: var(--route);
+		stroke-width: 4;
+		stroke-linecap: round;
+	}
+</style>

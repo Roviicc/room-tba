@@ -31,6 +31,8 @@ export class MapStore {
 	private static PLACE_ZOOM = 16.2;
 	private mapInstance: maplibre.MapLibreMap | undefined = $state.raw();
 	private phone: MediaQuery;
+	/** The place the camera is on its way to. */
+	private flight: { center: FlyToOptions['center']; zoom: number } | null = null;
 	/** Chosen before the map was there (a link to a place): it starts there. */
 	private opensAt: FlyToOptions['center'] | null = null;
 	// Emphasize buildings hosting the user's planner classes; dim other pins.
@@ -93,11 +95,14 @@ export class MapStore {
 			this.opensAt = center ?? null;
 			return;
 		}
-		this.mapInstance.flyTo({
+		const flight = {
 			center,
-			duration: 1000,
-			zoom: zoom ?? Math.max(this.mapInstance.getZoom(), MapStore.PLACE_ZOOM),
-			padding: this.calculatePadding()
+			zoom: zoom ?? Math.max(this.mapInstance.getZoom(), MapStore.PLACE_ZOOM)
+		};
+		this.flight = flight;
+		this.mapInstance.flyTo({ ...flight, duration: 1000, padding: this.calculatePadding() });
+		void this.mapInstance.once('idle', () => {
+			if (this.flight === flight) this.flight = null;
 		});
 	}
 
@@ -171,7 +176,9 @@ export class MapStore {
 
 	/** The sheet has settled somewhere else: keep the same spot in view. */
 	public repad() {
-		this.mapInstance?.easeTo({ padding: this.calculatePadding(), duration: 300 });
+		// A new move ends the one under way, so on the way to a place, say where.
+		if (this.flight) this.centerMarker(this.flight.center, this.flight.zoom);
+		else this.mapInstance?.easeTo({ padding: this.calculatePadding(), duration: 300 });
 	}
 
 	public clearPadding() {

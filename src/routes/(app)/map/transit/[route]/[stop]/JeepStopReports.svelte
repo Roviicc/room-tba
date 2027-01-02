@@ -1,5 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { online } from 'svelte/reactivity/window';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Notice from '#lib/components/ui/Notice.svelte';
 	import { getStopPeaks, getStopReports, reportJeep } from '#lib/functions/transit.remote.js';
 	import { getUserLocation } from '#lib/utils/context.js';
 	import {
@@ -14,11 +17,14 @@
 		REPORT_COOLDOWN_MS,
 		frequencyText,
 		lastReportText,
+		NO_RECENT_REPORTS,
 		recentFullReports,
 		reportTimesFor,
 		summarizeReports,
 		transitStopKey
 	} from '#lib/utils/transit/transit-reports.js';
+	import { routeDisplay } from '#lib/utils/transit/transit-display.js';
+	import RouteBadge from '../../RouteBadge.svelte';
 
 	const { entries }: { entries: RouteAtStop[] } = $props();
 
@@ -29,7 +35,7 @@
 		key: string;
 		routeId: string;
 		name: string;
-		color: string;
+		route: RouteAtStop['route'];
 		stopKey: string;
 		direction: ReportDirection | null;
 		directionLabel: string | null;
@@ -42,8 +48,8 @@
 			if (!stop) return [];
 			const base = {
 				routeId: entry.route.id,
-				name: entry.route.name,
-				color: entry.route.color,
+				name: routeDisplay(entry.route).title,
+				route: entry.route,
 				stopKey: transitStopKey(stop)
 			};
 			const directions = routeDirections(entry.route.id);
@@ -90,7 +96,17 @@
 			reportTimesFor(reports, row.routeId, row.stopKey, row.direction),
 			clock
 		);
-		return { last: lastReportText(summary, clock), frequency: frequencyText(summary) };
+		const full = reports.some(
+			(r) =>
+				r.full &&
+				r.routeId === row.routeId &&
+				r.stopKey === row.stopKey &&
+				(r.direction ?? null) === row.direction &&
+				Date.parse(r.at) === summary.lastAt
+		);
+		return [`${lastReportText(summary, clock)}${full ? ', full' : ''}`, frequencyText(summary)]
+			.filter(Boolean)
+			.join('\n');
 	}
 
 	function coolingDown(row: Row, full: boolean) {
@@ -129,13 +145,76 @@
 	}
 </script>
 
+{#snippet jeep(row: Row, status: string | null)}
+	{@const label = row.directionLabel ? `${row.name} (${row.directionLabel})` : row.name}
+	<li>
+		<RouteBadge route={row.route} />
+		<div>
+			<a
+				href={`/map/transit/${encodeURIComponent(row.routeId)}${row.direction === 'reverse' ? '?dir=reverse' : ''}`}
+			>
+				{row.directionLabel ?? row.name}
+			</a>
+			{#if message?.key === row.key}
+				<p class:error={message.error} role={message.error ? 'alert' : 'status'}>{message.text}</p>
+			{:else if status}
+				<p>{status}</p>
+			{/if}
+		</div>
+		{#if online.current !== false}
+			{#if !coolingDown(row, false)}
+				<Button
+					kind="soft"
+					size="small"
+					aria-label={`Jeep is here: ${label}`}
+					disabled={pending !== null}
+					onclick={() => report(row, false)}
+				>
+					Jeep is here
+				</Button>
+			{:else if !coolingDown(row, true)}
+				<!-- One tap first; only then ask the follow-up. -->
+				<Button
+					kind="soft"
+					size="small"
+					aria-label={`It was full: ${label}`}
+					disabled={pending !== null}
+					onclick={() => report(row, true)}
+				>
+					It was full
+				</Button>
+			{/if}
+		{/if}
+	</li>
+{/snippet}
+
+{#snippet list(data: { reports: JeepReport[]; now: number } | null)}
+	{@const statuses = rows.map((row) => data && statusFor(row, data.reports, data.now))}
+	<ul aria-label="Jeeps at this stop">
+		{#each rows as row, i (row.key)}{@render jeep(row, statuses[i])}{/each}
+	</ul>
+	{#if online.current !== false}
+		<p>
+			{statuses.some((status) => status && !status.startsWith(NO_RECENT_REPORTS))
+				? 'Reported by riders. This isn’t live tracking.'
+				: 'See one pass? Tap it so the next rider knows.'}
+		</p>
+	{/if}
+{/snippet}
+
 {#if rows.length > 0}
-	<section class="flex flex-col gap-2" aria-label="Jeep reports">
-		<h3 class="font-semibold">Jeep reports</h3>
+	{#if online.current === false}
+		<Notice
+			icon="offline"
+			title="You’re offline, so no rider reports"
+			detail="You can still see routes and stops."
+		/>
+	{:else}
 		<svelte:boundary>
+			{#snippet pending()}{/snippet}
 			{#snippet failed()}{/snippet}
 			{@const data = await getStopReports(stopKeys)}
-			{@const peaks = await getStopPeaks(stopKeys[0]!)}
+			{@const peaks = await getStopPeaks(stopKeys[0])}
 			{@const hint = crowdingHint({
 				now: data.now,
 				peaks: peaks.peaks,
@@ -143,66 +222,62 @@
 				fullReports: recentFullReports(data.reports, data.now)
 			})}
 			{#if hint}
-				<p
-					class="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 text-sm text-amber-900"
-				>
-					{hint.text}
-					<span class="block text-xs"
-						>{hint.source === 'reports' ? CROWDING_REPORTS_NOTE : CROWDING_ESTIMATE_NOTE}</span
-					>
-				</p>
+				<Notice
+					icon="you-line"
+					warn
+					title={hint.text}
+					detail={hint.source === 'reports' ? CROWDING_REPORTS_NOTE : CROWDING_ESTIMATE_NOTE}
+				/>
 			{/if}
 		</svelte:boundary>
-
-		<ul class="flex flex-col gap-3">
-			{#each rows as row (row.key)}
-				{@const label = row.directionLabel ? `${row.name} (${row.directionLabel})` : row.name}
-				<li class="flex flex-col gap-1">
-					<p class="flex items-center gap-2 text-sm font-medium">
-						<span class="size-2.5 shrink-0 rounded-full" style:background-color={row.color}></span>
-						{row.name}
-						{#if row.directionLabel}
-							<span class="font-normal text-neutral-600">{row.directionLabel}</span>
-						{/if}
-					</p>
-					<svelte:boundary>
-						{#snippet failed()}{/snippet}
-						{@const data = await getStopReports(stopKeys)}
-						{@const status = statusFor(row, data.reports, data.now)}
-						<p class="text-sm text-neutral-700">
-							{status.last}{status.frequency ? `. ${status.frequency}` : ''}
-						</p>
-					</svelte:boundary>
-					<div class="flex gap-2">
-						<button
-							type="button"
-							class="rounded-full bg-ink px-3 py-1.5 text-sm font-medium text-page disabled:opacity-50"
-							aria-label={`Jeep is here: ${label}`}
-							disabled={pending !== null || coolingDown(row, false)}
-							onclick={() => report(row, false)}
-						>
-							{coolingDown(row, false) ? 'Reported' : 'Jeep is here'}
-						</button>
-						<button
-							type="button"
-							class="rounded-full border border-neutral-300 px-3 py-1.5 text-sm font-medium disabled:opacity-50"
-							aria-label={`It was full: ${label}`}
-							disabled={pending !== null || coolingDown(row, true)}
-							onclick={() => report(row, true)}
-						>
-							{coolingDown(row, true) ? 'Marked full' : 'It was full'}
-						</button>
-					</div>
-					{#if message?.key === row.key}
-						<p
-							class={['text-sm', message.error ? 'text-red-700' : 'text-neutral-700']}
-							role={message.error ? 'alert' : 'status'}
-						>
-							{message.text}
-						</p>
-					{/if}
-				</li>
-			{/each}
-		</ul>
-	</section>
+	{/if}
+	<svelte:boundary>
+		{#snippet pending()}{@render list(null)}{/snippet}
+		{#snippet failed()}{@render list(null)}{/snippet}
+		{@render list(await getStopReports(stopKeys))}
+	</svelte:boundary>
 {/if}
+
+<style>
+	li {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		min-height: 3.75rem;
+		padding-block: 0.5rem;
+		box-sizing: border-box;
+	}
+
+	li:not(:last-child) {
+		border-bottom: 1px solid var(--theme-line);
+	}
+
+	div {
+		flex: 1;
+		min-width: 0;
+	}
+
+	a {
+		font-weight: 600;
+		line-height: 1.3;
+	}
+
+	a:hover {
+		text-decoration: underline;
+	}
+
+	a:focus-visible {
+		outline: 3px solid var(--theme-focus);
+	}
+
+	p {
+		color: var(--theme-text-muted);
+		font-size: 0.875rem;
+		line-height: 1.4;
+		white-space: pre-line;
+	}
+
+	.error {
+		color: var(--theme-accent-text);
+	}
+</style>

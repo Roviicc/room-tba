@@ -1,10 +1,15 @@
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, test, vi } from 'vitest';
-import TransitRoute from './TransitRoute.svelte';
 import { JEEPNEY_ROUTES, type JeepneyRoute } from '#lib/constants/map/jeepney-routes.js';
+import { transitStopKey } from '#lib/utils/transit/transit-reports.js';
+import TransitRoute from './TransitRoute.svelte';
 
+// Thursday 8 October 2026, 10:00 AM in Los Baños.
 const NOW = Date.UTC(2026, 9, 8, 2, 0);
-const { reports } = vi.hoisted(() => ({ reports: { value: [] as unknown[] } }));
+const { reports, jeeps } = vi.hoisted(() => ({
+	reports: { value: [] as unknown[] },
+	jeeps: { near: [] as unknown[] }
+}));
 
 vi.mock('#lib/functions/transit.remote.js', () => ({
 	getRouteReports: () =>
@@ -12,77 +17,109 @@ vi.mock('#lib/functions/transit.remote.js', () => ({
 			refresh: () => {}
 		})
 }));
+vi.mock('#lib/utils/context.js', () => ({
+	getJeepStore: () => jeeps,
+	getToast: () => ({ show: () => {} })
+}));
 
 const withGeometry = (route: JeepneyRoute) => ({
 	...route,
 	geometry: { line: null, source: 'stops-only' as const, caveat: null }
 });
+const routeOf = (id: string) => {
+	const route = JEEPNEY_ROUTES.find((entry) => entry.id === id);
+	if (!route) throw new Error(`no route ${id}`);
+	return withGeometry(route);
+};
 
 describe('TransitRoute', () => {
-	test('shows the picked direction, its code and its stop order on Kaliwa/Kanan', async () => {
-		const route = JEEPNEY_ROUTES.find((r) => r.id === 'kaliwa-kanan')!;
-		const onreverse = vi.fn();
-		const view = render(TransitRoute, { route: withGeometry(route), onreverse });
+	test('a campus jeep: direction, where to board, fare and stop count', async () => {
+		const ontab = vi.fn();
+		render(TransitRoute, { route: routeOf('kaliwa-kanan'), ontab });
 
-		expect(screen.getByText('KN')).toBeVisible();
-		expect(screen.queryByText('KL')).toBeNull();
-		expect(document.querySelectorAll('ol li')[1]).toHaveTextContent(route.stops[1]!.name);
-
-		await fireEvent.click(screen.getByRole('button', { name: 'Kaliwa' }));
-		expect(onreverse).toHaveBeenCalledWith(true);
-
-		await view.rerender({ route: withGeometry(route), reversed: true, onreverse });
-		expect(screen.getByText('KL')).toBeVisible();
-		expect(screen.queryByText('KN')).toBeNull();
-		expect(screen.getByRole('button', { name: 'Kaliwa' })).toHaveAttribute('aria-pressed', 'true');
-		expect(document.querySelectorAll('ol li')[1]).toHaveTextContent(route.stops.at(-2)!.name);
+		expect(screen.getByRole('heading', { name: 'Kaliwa / Kanan' })).toBeVisible();
+		expect(screen.getByText('₱14 regular, ₱12 student, PWD or senior')).toBeVisible();
+		expect(screen.getByRole('link', { name: '19 stops' })).toHaveAttribute(
+			'href',
+			'/map/transit/kaliwa-kanan?view=stops'
+		);
+		await fireEvent.click(screen.getByRole('tab', { name: 'Kaliwa' }));
+		expect(ontab).toHaveBeenCalledWith('reverse');
 	});
 
-	test('shows where jeeps end on Kaliwa/Kanan', () => {
-		const route = JEEPNEY_ROUTES.find((r) => r.id === 'kaliwa-kanan')!;
-		render(TransitRoute, { route: withGeometry(route) });
+	test('with a location, it points at the nearest stop and says the walk', () => {
+		const route = routeOf('kaliwa-kanan');
+		const index = route.stops.findIndex((stop) => stop.name === 'Main Library');
+		const library = route.stops[index];
+		render(TransitRoute, {
+			route,
+			coords: [library.lon, library.lat],
+			walks: { [transitStopKey(library)]: 240 }
+		});
 
-		expect(screen.getByText('Olivarez')).toBeVisible();
-		expect(screen.getByText(/Jollibee at the end of Lopez Ave/)).toBeVisible();
+		expect(screen.getByText('Main Library')).toBeVisible();
+		expect(screen.getByText('Your nearest stop, 4 min walk')).toBeVisible();
+		expect(jeeps.near).toEqual([{ routeId: 'kaliwa-kanan', stopIndex: index }]);
 	});
 
-	test('shows the DLTB seat price and departure chips on the UP Diliman bus', () => {
-		const route: JeepneyRoute = {
-			id: 'uplb-to-upd',
-			name: 'UPLB → UP Diliman',
-			description: '',
-			color: '#0f766e',
-			fare: { regular: 0, discounted: 0 },
-			stops: []
-		};
-		render(TransitRoute, { route: withGeometry(route) });
+	test('Forestry boards at the terminal, whichever way it goes', () => {
+		render(TransitRoute, {
+			route: routeOf('forestry'),
+			reversed: true,
+			coords: [121.2434, 14.1676]
+		});
 
-		expect(screen.getByText('₱197')).toBeVisible();
-		expect(screen.getByRole('link', { name: 'DLTB website' })).toHaveAttribute(
+		expect(screen.getByText('Board at the terminal')).toBeVisible();
+		expect(screen.getByText(/^Upper Forestry/)).toBeVisible();
+		expect(screen.getByRole('link', { name: 'Go to terminal' })).toBeVisible();
+	});
+
+	test('the stop list follows the direction, and keeps the listed stop numbers', () => {
+		const route = routeOf('kaliwa-kanan');
+		render(TransitRoute, { route, allStops: true, reversed: true });
+
+		expect(screen.getByRole('heading', { name: 'Kaliwa, 19 stops' })).toBeVisible();
+		const second = screen.getAllByRole('listitem')[1];
+		expect(second).toHaveTextContent(route.stops.at(-2)?.name ?? '');
+		expect(second.querySelector('a')).toHaveAttribute(
+			'href',
+			`/map/transit/kaliwa-kanan/${route.stops.length - 1}?dir=reverse`
+		);
+	});
+
+	test('a bus: the seat price, where to book and when it leaves', () => {
+		render(TransitRoute, {
+			route: withGeometry({
+				id: 'uplb-to-upd',
+				name: 'UPLB → UP Diliman',
+				description: '',
+				color: '#0f766e',
+				fare: { regular: 0, discounted: 0 },
+				stops: []
+			})
+		});
+
+		expect(screen.getByText(/^₱197 on DLTB’s site/)).toBeVisible();
+		expect(screen.getByRole('link', { name: 'Book on DLTB' })).toHaveAttribute(
 			'href',
 			'https://dltb.ph/'
 		);
-		expect(screen.getByText(/leaves at/)).toBeVisible();
 		expect(screen.getByText('1:00 PM')).toBeVisible();
 	});
 
 	test('shows the newest jeep report and the frequency', async () => {
-		const route = JEEPNEY_ROUTES.find((r) => r.id === 'kaliwa-kanan')!;
-		const stop = route.stops[1]!;
-		const stopKey = `${stop.lat.toFixed(5)},${stop.lon.toFixed(5)}`;
+		const route = routeOf('kaliwa-kanan');
+		const stop = route.stops[1];
 		reports.value = [30, 22, 14, 6].map((minutes) => ({
 			routeId: route.id,
-			stopKey,
+			stopKey: transitStopKey(stop),
 			direction: 'forward',
 			full: false,
 			at: new Date(NOW - minutes * 60_000).toISOString()
 		}));
-		render(TransitRoute, { route: withGeometry(route) });
+		render(TransitRoute, { route });
 
-		expect(
-			await screen.findByText(
-				`Last jeep reported 6 min ago at ${stop.name}. About every 8 min lately at ${stop.name}`
-			)
-		).toBeVisible();
+		expect(await screen.findByText(`Last jeep reported 6 min ago at ${stop.name}`)).toBeVisible();
+		expect(screen.getByText(`About every 8 min lately at ${stop.name}`)).toBeVisible();
 	});
 });

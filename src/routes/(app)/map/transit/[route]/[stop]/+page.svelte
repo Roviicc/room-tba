@@ -1,15 +1,23 @@
 <script lang="ts">
 	import { afterNavigate } from '$app/navigation';
-	import { navigating } from '$app/state';
+	import { navigating, page } from '$app/state';
 	import { onMount } from 'svelte';
 	import InfoPanel from '#lib/components/new/InfoPanel.svelte';
-	import { getTransitRoute, getTransitRoutes } from '#lib/functions/transit.remote.js';
-	import { getMapStore } from '#lib/utils/context.js';
+	import PageStatus from '#lib/components/place/PageStatus.svelte';
+	import {
+		getStopWalks,
+		getTransitRoute,
+		getTransitRoutes
+	} from '#lib/functions/transit.remote.js';
+	import { getMapStore, getUserLocation } from '#lib/utils/context.js';
 	import { routesAtStop } from '#lib/utils/transit/transit-direction.js';
+	import { transitStopKey } from '#lib/utils/transit/transit-reports.js';
+	import { roundedPoint } from '#lib/utils/nearby.js';
 	import JeepStop from './JeepStop.svelte';
 
 	const { params } = $props();
 	const map = getMapStore();
+	const userLocation = getUserLocation();
 
 	const index = $derived(Number(params.stop) - 1);
 	const route = $derived(getTransitRoute(params.route));
@@ -29,21 +37,20 @@
 
 <InfoPanel>
 	<svelte:boundary>
-		{#snippet failed()}
-			<p class="p-6 text-sm">Couldn't load this stop.</p>
-		{/snippet}
-		{#snippet pending()}
-			Loading...
-		{/snippet}
+		{#snippet pending()}<PageStatus />{/snippet}
+		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
 		{@const stop = (await route).stops[index]}
+		{@const coords = userLocation.coords}
 		{#if stop}
 			<JeepStop
 				route={await route}
 				{index}
+				reversed={page.url.searchParams.get('dir') === 'reverse'}
 				entries={routesAtStop(await getTransitRoutes(), stop)}
+				walk={coords ? (await getStopWalks(roundedPoint(coords)))[transitStopKey(stop)] : undefined}
 			/>
 		{:else}
-			<p class="p-6 text-sm">This route has no stop {params.stop}.</p>
+			<PageStatus failed />
 		{/if}
 	</svelte:boundary>
 </InfoPanel>

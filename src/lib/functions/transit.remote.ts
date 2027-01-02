@@ -7,6 +7,10 @@ import {
 	withBundledRoutes,
 	type StoredRouteGeometry
 } from '#lib/constants/map/jeepney-routes.js';
+import { ENDPOINT_SNAP_TOLERANCE_METERS } from '#lib/constants/travel-modes.js';
+import { distanceMeters } from '#lib/utils/campus/campus-route.js';
+import { dijkstra, nearestNodeIndex } from '#lib/utils/travel-graph/engine.js';
+import { loadTravelGraph } from '#lib/utils/travel-graph/load.js';
 import { clientIp } from '#lib/api/rate-limit.js';
 import { JeepReportSchema } from '#lib/schema/functions.js';
 import * as reports from '#lib/services/transit-report.js';
@@ -20,6 +24,7 @@ import {
 	parseStopKey,
 	parseStopKeysParam,
 	reportMatchesRoute,
+	transitStopKey,
 	validateReport
 } from '#lib/utils/transit/transit-reports.js';
 
@@ -40,6 +45,27 @@ export const getTransitRoute = query(v.string(), async (id) => {
 	if (!route) error(404, 'Not found');
 	return { ...route, geometry: resolveRouteGeometry(route, geometries) };
 });
+
+/** Walking seconds from a point to every stop, by stop key. */
+export const getStopWalks = query(
+	v.object({ lat: v.number(), lon: v.number() }),
+	async ({ lat, lon }): Promise<Record<string, number>> => {
+		const [graph, routes] = await Promise.all([loadTravelGraph(), getTransitRoutes()]);
+		const { seconds } = dijkstra(graph, nearestNodeIndex(graph, lat, lon), 'walk');
+		return Object.fromEntries(
+			routes
+				.flatMap((route) => route.stops)
+				.flatMap((stop): [string, number][] => {
+					const node = nearestNodeIndex(graph, stop.lat, stop.lon);
+					// Stops out of town are nowhere near a path we know.
+					const gap = distanceMeters(stop, { lat: graph.lat[node], lon: graph.lng[node] });
+					return gap < ENDPOINT_SNAP_TOLERANCE_METERS && Number.isFinite(seconds[node])
+						? [[transitStopKey(stop), seconds[node]]]
+						: [];
+				})
+		);
+	}
+);
 
 /** The last hour of reports at these stops, with the server clock they are relative to. */
 export const getStopReports = query(v.array(v.string()), async (stopKeys) => {

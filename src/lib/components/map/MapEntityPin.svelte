@@ -271,7 +271,7 @@
 	/* No room for its name, or "My classes" is on: a quiet dot until zoomed in
      or pointed at. The box stays 26px: that is what the label pass measures
      and fingers hit. */
-	:global(.others-as-dots) .map-entity-pin:not(.active, :hover) .pin-label {
+	:global(.others-as-dots) .map-entity-pin:not(.active, .stop, :hover) .pin-label {
 		visibility: hidden;
 	}
 
@@ -310,6 +310,7 @@
 	}
 
 	.map-entity-pin:is(:has(:global(.pin-label--collided)), :global(.others-as-dots) *):not(
+			.stop,
 			:hover,
 			:focus-visible,
 			.active,

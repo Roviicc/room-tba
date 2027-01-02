@@ -3,24 +3,34 @@
 	import { navigating, page } from '$app/state';
 	import { onMount } from 'svelte';
 	import InfoPanel from '#lib/components/new/InfoPanel.svelte';
-	import { getTransitRoute } from '#lib/functions/transit.remote.js';
-	import { getMapStore } from '#lib/utils/context.js';
+	import PageStatus from '#lib/components/place/PageStatus.svelte';
+	import { getStopWalks, getTransitRoute } from '#lib/functions/transit.remote.js';
+	import { getMapStore, getUserLocation } from '#lib/utils/context.js';
+	import { pointsBounds } from '#lib/utils/map/map-fit.js';
+	import { roundedPoint } from '#lib/utils/nearby.js';
 	import TransitRoute from './TransitRoute.svelte';
 
 	const { params } = $props();
 	const map = getMapStore();
+	const userLocation = getUserLocation();
 
 	const route = $derived(getTransitRoute(params.route));
 	const reversed = $derived(page.url.searchParams.get('dir') === 'reverse');
 
-	function reverse(next: boolean) {
-		const url = new URL(page.url);
-		if (next) url.searchParams.set('dir', 'reverse');
+	/** The other way of this route, or the bus back. */
+	function chooseWay(id: string) {
+		const url = new URL(page.url.href);
+		if (id === 'reverse') url.searchParams.set('dir', 'reverse');
 		else url.searchParams.delete('dir');
+		if (id !== 'forward' && id !== 'reverse') {
+			url.pathname = `/map/transit/${encodeURIComponent(id)}`;
+		}
 		void goto(url, { replaceState: true, reset: false });
 	}
 
-	afterNavigate(fitRoute);
+	afterNavigate(({ from, to }) => {
+		if (from?.url.pathname !== to?.url.pathname) void fitRoute();
+	});
 
 	onMount(async () => {
 		if (navigating.type) return;
@@ -29,24 +39,22 @@
 
 	async function fitRoute() {
 		const { stops } = await route;
-		if (stops.length === 0) return;
-		const lons = stops.map((stop) => stop.lon);
-		const lats = stops.map((stop) => stop.lat);
-		map.fitBounds([
-			[Math.min(...lons), Math.min(...lats)],
-			[Math.max(...lons), Math.max(...lats)]
-		]);
+		const bounds = pointsBounds(stops.map(({ lon, lat }) => [lon, lat]));
+		if (bounds) map.fitBounds(bounds);
 	}
 </script>
 
 <InfoPanel>
 	<svelte:boundary>
-		{#snippet failed()}
-			<p class="p-6 text-sm">Couldn't load this route.</p>
-		{/snippet}
-		{#snippet pending()}
-			Loading...
-		{/snippet}
-		<TransitRoute route={await route} {reversed} onreverse={reverse} />
+		{#snippet pending()}<PageStatus />{/snippet}
+		{#snippet failed(_, retry)}<PageStatus failed {retry} />{/snippet}
+		<TransitRoute
+			route={await route}
+			{reversed}
+			allStops={page.url.searchParams.get('view') === 'stops'}
+			ontab={chooseWay}
+			coords={userLocation.coords}
+			walks={userLocation.coords ? await getStopWalks(roundedPoint(userLocation.coords)) : {}}
+		/>
 	</svelte:boundary>
 </InfoPanel>

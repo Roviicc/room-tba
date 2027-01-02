@@ -14,7 +14,7 @@
 	import OrgMarkers from './OrgMarkers.svelte';
 	import PlaceMarkers from './PlaceMarkers.svelte';
 	import DormMarkers from './DormMarkers.svelte';
-	import TransitRouteLine from './TransitRouteLine.svelte';
+	import TransitLayer from './TransitLayer.svelte';
 	import TrailLine from './TrailLine.svelte';
 	import DirectionsLine from './directions/DirectionsLine.svelte';
 	import MapEntityPin from '#lib/components/map/MapEntityPin.svelte';
@@ -64,6 +64,7 @@
 	const othersAsDots = $derived.by(() => {
 		const view = mapView(page.route.id);
 		if (layers.myClasses || mapToolsStore.groupOpen) return true;
+		if (page.route.id?.includes('/map/transit')) return true;
 		if (view === 'trip') return page.url.searchParams.has('to');
 		return view === 'place' && searchInfo.hasActiveResult();
 	});
@@ -296,7 +297,11 @@
 				<PinGlyph name="landmark" size={17} />
 			</MapEntityPin>
 		{/if}
-		<TransitRouteLine />
+		<svelte:boundary>
+			{#snippet pending()}{/snippet}
+			{#snippet failed()}{/snippet}
+			<TransitLayer />
+		</svelte:boundary>
 		<TrailLine />
 		<DirectionsLine />
 		<BuildingMarkers />
