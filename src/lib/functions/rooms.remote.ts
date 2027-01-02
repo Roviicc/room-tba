@@ -5,7 +5,12 @@ import {
 	RoomProposalSchema,
 	TableIdSchema
 } from '#lib/schema/functions.js';
-import { buildingsTable, divisionsTable, roomsTable } from '#lib/server/db/schema.js';
+import {
+	buildingsTable,
+	collegesTable,
+	divisionsTable,
+	roomsTable
+} from '#lib/server/db/schema.js';
 import { db } from '#lib/utils/db.js';
 import { error } from '@sveltejs/kit';
 import { createRoom, updateRoom, type RoomCreateInput } from '#lib/services/admin/actions.js';
@@ -18,12 +23,16 @@ export const getRoomsByBuildingId = query(TableIdSchema, async (id) => {
 	return db
 		.select({
 			id: roomsTable.id,
+			version: roomsTable.version,
 			code: roomsTable.code,
 			fullName: roomsTable.fullName,
-			divisionName: divisionsTable.divisionName
+			directions: roomsTable.directions,
+			divisionName: divisionsTable.divisionName,
+			collegeName: collegesTable.collegeName
 		})
 		.from(roomsTable)
 		.leftJoin(divisionsTable, eq(divisionsTable.id, roomsTable.divisionId))
+		.leftJoin(collegesTable, eq(collegesTable.id, roomsTable.collegeId))
 		.where(eq(roomsTable.buildingId, id))
 		.orderBy(roomsTable.code);
 });

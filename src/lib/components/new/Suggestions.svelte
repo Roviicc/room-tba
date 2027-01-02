@@ -10,6 +10,7 @@
 		normalizeCourseQuery,
 		type SearchRow
 	} from '#lib/utils/search-suggestions.js';
+	import { courseHref } from '#lib/utils/class-offering-groups.js';
 	import { pointOfPage } from '#lib/utils/entity/page-point.js';
 	import type { EntityType } from '#lib/utils/types.js';
 	import Suggestion from './Suggestion.svelte';
@@ -48,11 +49,16 @@
 		const termId = termStore.activeTermId;
 		if (!course || termId === null) return [];
 		return classSuggestions(course, await getClassSuggestions({ termId, course })).map(
-			({ value, secondary, roomId }) => ({
+			({ value, secondary, roomId, courseCode, section }) => ({
 				category: 'class',
 				value,
 				secondary,
-				href: roomId ? `/map/rooms/${roomId}` : undefined
+				// A trip goes to its room; otherwise the class has a page of its own.
+				href: onchoose
+					? roomId
+						? `/map/rooms/${roomId}`
+						: undefined
+					: courseHref(courseCode ?? '', section ?? undefined)
 			})
 		);
 	}

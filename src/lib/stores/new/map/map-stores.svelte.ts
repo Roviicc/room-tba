@@ -140,6 +140,7 @@ export class MapStore {
 			map.setPadding({ top: 0, right: 0, bottom: 0, left: 0 });
 			map.fitBounds(bounds, {
 				duration: 900,
+				maxZoom: 17,
 				padding: {
 					top: 64,
 					right: gap,
@@ -231,6 +232,11 @@ export type MapPanelPage =
 	| 'walking'
 	| 'measure'
 	| 'hotlines'
+	| 'contribute'
+	| 'fix'
+	| 'photo-of'
+	| 'suggest'
+	| 'suggestions'
 	| 'group';
 
 /** Places one pin speaks for, listed when zooming in can't separate them. */

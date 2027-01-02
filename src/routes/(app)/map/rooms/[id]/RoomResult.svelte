@@ -5,6 +5,7 @@
 	import FinalExamsList from '#lib/components/room/FinalExamsList.svelte';
 	import RoomSchedule from '#lib/components/room/RoomSchedule.svelte';
 	import TermSelector from '#lib/components/TermSelector.svelte';
+	import { suggester } from '#lib/utils/suggest.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Notice from '#lib/components/ui/Notice.svelte';
 	import { roomCategoryLabel } from '#lib/constants/content/categories/room.js';
@@ -21,6 +22,16 @@
 
 	const termStore = getTermStore();
 	const modalStore = getModalStore();
+	const suggest = suggester();
+	const helpOthers = () =>
+		suggest({
+			kind: 'directions',
+			entityType: 'room',
+			id: room.id,
+			version: room.version,
+			name: room.code,
+			detail: [room.code, room.buildingName].filter(Boolean).join(', ')
+		});
 	const clock = new Clock();
 
 	const inSession = $derived(
@@ -72,7 +83,7 @@
 			<p>No directions yet.</p>
 		{/each}
 		{#if !room.directions}
-			<Button kind="secondary" onclick={() => modalStore.openModal('modify-suggestion', edit)}>
+			<Button kind="secondary" onclick={helpOthers}>
 				{#snippet icon()}<DesignIcon name="stairs" />{/snippet}
 				Help others find it
 			</Button>

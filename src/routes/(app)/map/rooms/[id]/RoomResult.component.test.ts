@@ -18,7 +18,9 @@ vi.mock('#lib/utils/context.js', () => ({
 	getModalStore: () => ({ openModal: vi.fn() }),
 	getSavedPlacesStore: () => ({ isSaved: () => false, record: vi.fn() }),
 	getToast: () => ({ show: vi.fn() }),
-	getUserLocation: () => ({ coords: null })
+	getUserLocation: () => ({ coords: null }),
+	getContributeStore: () => ({ fixNext: false }),
+	getMapToolsStore: () => ({ show: vi.fn() })
 }));
 
 const room = {

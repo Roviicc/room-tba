@@ -10,3 +10,12 @@ export const ADD_LABELS: Record<AddType, string> = {
 	room: 'Room',
 	event: 'Event'
 };
+
+export const ADD_TITLES: Record<AddType, string> = {
+	place: 'Add a place',
+	building: 'Add a building',
+	dorm: 'Add a dorm',
+	organization: 'Add your org',
+	room: 'Add a room',
+	event: 'Add an event'
+};

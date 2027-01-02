@@ -5,6 +5,7 @@
 	import PlaceFooter from '#lib/components/place/PlaceFooter.svelte';
 	import PlaceHeader from '#lib/components/place/PlaceHeader.svelte';
 	import PlacePhotos from '#lib/components/place/PlacePhotos.svelte';
+	import { suggester } from '#lib/utils/suggest.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Row from '#lib/components/ui/Row.svelte';
 	import SegmentedTabs from '#lib/components/ui/SegmentedTabs.svelte';
@@ -79,7 +80,16 @@
 		buildingName: building.buildingName,
 		directions: building.directions ?? ''
 	});
-	const suggest = () => modalStore.openModal('modify-suggestion', edit);
+	const suggest = suggester();
+	const ask = (kind: 'photo' | 'comfort') =>
+		suggest({
+			kind,
+			entityType: 'building',
+			id: building.id,
+			version: building.version,
+			name: building.buildingName,
+			imageUrl: building.imageUrl
+		});
 </script>
 
 {#snippet photos(layout: 'strip' | 'grid')}
@@ -87,6 +97,7 @@
 		kind="building"
 		{layout}
 		showEmpty
+		onsuggest={() => ask('photo')}
 		imageUrl={building.imageUrl}
 		name={building.buildingName}
 		lat={building.lat}
@@ -132,6 +143,32 @@
 		</p>
 	</section>
 	<EntityStreetAddress lat={building.lat} lon={building.lon} />
+	{#if building.lat !== null && building.lon !== null}
+		<div class="three-d">
+			<svg viewBox="0 0 112 84" aria-hidden="true">
+				<!-- Three floors, one drawn above the other. -->
+				{#each [0, 1, 2] as floor (floor)}
+					<g transform={`translate(0 ${-13 * floor})`}>
+						<path class="left" d="M20 50 56 66v10L20 60Z" />
+						<path class="right" d="M92 50 56 66v10l36-16Z" />
+						<path class="top" d="M56 34 92 50 56 66 20 50Z" />
+					</g>
+				{/each}
+			</svg>
+			<div>
+				<h3>See it in 3D</h3>
+				<p>See each floor and where its rooms are.</p>
+			</div>
+			<Button
+				kind="soft"
+				size="small"
+				aria-label={`Open ${building.buildingName} in 3D`}
+				href={`/map/buildings/${building.id}/3d`}
+			>
+				Open
+			</Button>
+		</div>
+	{/if}
 	{#if comfortRooms.length === 0}
 		<ul>
 			<Row title="Comfort rooms" detail="Nothing listed yet">
@@ -141,7 +178,7 @@
 						kind="soft"
 						size="small"
 						aria-label="Add what’s in the comfort rooms"
-						onclick={suggest}
+						onclick={() => ask('comfort')}
 					>
 						Add
 					</Button>
@@ -180,6 +217,49 @@
 {/if}
 
 <style>
+	.three-d p {
+		color: var(--theme-text-muted);
+		font-size: 0.875rem;
+		line-height: 1.4;
+	}
+
+	.three-d {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.625rem;
+		border: 1px solid var(--theme-line);
+		border-radius: var(--radius-xl);
+	}
+
+	.three-d svg {
+		flex-shrink: 0;
+		width: 7rem;
+		height: 5.25rem;
+		border-radius: 0.5rem;
+		background: var(--theme-soft);
+	}
+
+	.three-d > div {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.three-d path {
+		fill: var(--theme-pin-class);
+		stroke: var(--theme-pin-ring);
+		stroke-width: 1;
+		stroke-linejoin: round;
+	}
+
+	.three-d .left {
+		fill: color-mix(in srgb, var(--theme-pin-class) 82%, black);
+	}
+
+	.three-d .right {
+		fill: color-mix(in srgb, var(--theme-pin-class) 68%, black);
+	}
+
 	.building-tabs {
 		position: sticky;
 		top: var(--place-header-h, 6.5rem);

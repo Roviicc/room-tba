@@ -12,6 +12,7 @@
 	} from '#lib/utils/context.js';
 	import { expandCampusAbbreviations } from '#lib/utils/place-facts.js';
 	import { findNextClass, formatClock } from '#lib/utils/planner/today-agenda.js';
+	import { suggester } from '#lib/utils/suggest.js';
 	import type { Navigation } from './navigation.svelte.js';
 	import { arrivalLabel } from './trip.js';
 
@@ -30,6 +31,7 @@
 	};
 	let { nav, room, onexit, onreroute, onwalk }: Props = $props();
 
+	const suggest = suggester();
 	const directions = getDirectionsStore();
 	const userLocation = getUserLocation();
 	const plannerStore = getPlannerStore();
@@ -79,10 +81,29 @@
 				Done
 			</Button>
 			{#if room}
-				<Button kind="secondary" href={`/map/rooms/${room.id}`}>
-					{#snippet icon()}<DesignIcon name="edit" />{/snippet}
-					{room.directions ? 'Not right?' : 'Help others find it'}
-				</Button>
+				{#if room.directions}
+					<Button kind="secondary" href={`/map/rooms/${room.id}`}>
+						{#snippet icon()}<DesignIcon name="edit" />{/snippet}
+						Not right?
+					</Button>
+				{:else}
+					<!-- Whoever just found the room knows best how to. -->
+					<Button
+						kind="secondary"
+						onclick={() =>
+							suggest({
+								kind: 'directions',
+								entityType: 'room',
+								id: room.id,
+								version: room.version,
+								name: room.code,
+								detail: [room.code, room.buildingName].filter(Boolean).join(', ')
+							})}
+					>
+						{#snippet icon()}<DesignIcon name="edit" />{/snippet}
+						Help others find it
+					</Button>
+				{/if}
 			{/if}
 		</div>
 	{:else if nav.offRoute}

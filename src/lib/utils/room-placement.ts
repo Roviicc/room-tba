@@ -10,7 +10,7 @@
  * posX/posY are always a corridor heuristic; see `reason` on every result.
  */
 
-import type { LocalPolygonData } from './building-3d';
+import type { LocalPolygonData } from '#lib/utils/building-3d.js';
 
 /** How much to trust the inferred **floor**. posX/posY are never better than a guess. */
 export type PlacementConfidence = 'high' | 'medium' | 'low';

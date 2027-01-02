@@ -28,6 +28,7 @@
 	import * as maplibre from 'maplibre-gl';
 	import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 	import {
+		getContributeStore,
 		getLayersStore,
 		getMapEditStore,
 		getMapStore,
@@ -60,6 +61,13 @@
 	const layers = getLayersStore();
 	const mapToolsStore = getMapToolsStore();
 	const travelTime = getTravelTimeStore();
+	const contribute = getContributeStore();
+
+	// The place a suggestion is about comes into the map its panel leaves open.
+	$effect(() => {
+		const at = contribute.fromHub && mapToolsStore.page === 'suggest' && contribute.target?.at;
+		if (at && mapToolsStore.open) map.fitBeside([at, at]);
+	});
 	const measure = getMeasureRouteStore();
 	let container = $state<HTMLDivElement | null>(null);
 	const droppedPin = $derived(
@@ -272,6 +280,20 @@
 		{#if droppedPin}
 			<Marker lngLat={[droppedPin.lon, droppedPin.lat]} anchor="bottom">
 				<TripPin last spot label="Dropped pin" />
+			</Marker>
+		{/if}
+		{#if mapToolsStore.open && mapToolsStore.page === 'suggest' && contribute.fromHub && contribute.target?.at}
+			{@const { at, entityType, name } = contribute.target}
+			<Marker lngLat={[at.lng, at.lat]} anchor="bottom">
+				<TripPin
+					last
+					label={name}
+					glyph={entityType === 'dorm'
+						? 'dorm'
+						: entityType === 'place'
+							? 'establishment'
+							: 'school'}
+				/>
 			</Marker>
 		{/if}
 		<WalkingLayer />

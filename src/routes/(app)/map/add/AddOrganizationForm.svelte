@@ -22,11 +22,7 @@
 	</InputField>
 	<InputField>
 		<label for="org-category">Category</label>
-		<select
-			{...body.category.as('select')}
-			id="org-category"
-			class="border border-neutral-300 px-3 py-2"
-		>
+		<select {...body.category.as('select')} id="org-category" class="form-control">
 			<option value="" disabled selected>Pick one</option>
 			{#each ORG_CATEGORIES as category (category)}
 				<option value={category}>{ORG_CATEGORY_LABELS[category]}</option>
@@ -40,7 +36,7 @@
 			{...body.buildingId.as('number')}
 			value={body.buildingId.value() ?? ''}
 			id="org-building"
-			class="border border-neutral-300 px-3 py-2"
+			class="form-control"
 		>
 			<option value="">None</option>
 			{#each buildings as building (building.id)}

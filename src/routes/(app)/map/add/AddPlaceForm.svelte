@@ -21,11 +21,7 @@
 	</InputField>
 	<InputField>
 		<label for="place-category">Category</label>
-		<select
-			{...body.category.as('select')}
-			id="place-category"
-			class="border border-neutral-300 px-3 py-2"
-		>
+		<select {...body.category.as('select')} id="place-category" class="form-control">
 			<option value="" disabled selected>Pick one</option>
 			{#each PLACE_CATEGORIES as category (category)}
 				<option value={category}>{PLACE_CATEGORY_LABELS[category]}</option>

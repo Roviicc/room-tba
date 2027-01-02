@@ -70,15 +70,17 @@ const SCREENS = ['today', 'planner', 'final-exams', 'calendar'];
 const FORMS = ['add', 'add-event', 'admin'];
 
 /** What the page beside the map is, which decides what else is on screen. */
-export type MapView = 'home' | 'list' | 'place' | 'trip' | 'form' | 'screen';
+export type MapView = 'home' | 'list' | 'place' | 'trip' | 'form' | 'screen' | 'model';
 
 export function mapView(routeId: string | null): MapView {
-	const [section, detail] = (routeId ?? '').replace('/(app)/map', '').split('/').slice(1);
+	const [section, detail, more] = (routeId ?? '').replace('/(app)/map', '').split('/').slice(1);
 	if (!section) return 'home';
 	if (SCREENS.includes(section)) return 'screen';
 	if (FORMS.includes(section)) return 'form';
 	if (section === 'directions') return 'trip';
 	if (section === 'pin') return 'place';
+	// A building in 3D stands in for the map.
+	if (more === '3d') return 'model';
 	return detail ? 'place' : 'list';
 }
 

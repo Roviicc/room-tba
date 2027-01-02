@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { LocalPolygonData } from './building-3d';
+import type { LocalPolygonData } from '#lib/utils/building-3d.js';
 import {
 	inferBuildingPlacements,
 	inferRoomPlacement,
 	inferRoomSignal,
 	maxInferredFloor,
 	pointInPolygon
-} from './room-placement';
+} from '#lib/utils/room-placement.js';
 
 /** 60 m (east-west) x 20 m (north-south) rectangle centred on the origin. */
 const RECT: LocalPolygonData = {

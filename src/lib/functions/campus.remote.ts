@@ -21,6 +21,7 @@ import { loadTravelGraph } from '#lib/utils/travel-graph/load.js';
 export type CampusSpot = {
 	kind: PinKind;
 	href: string;
+	version: number;
 	name: string;
 	/** What it is, in a word or two; a building says how many rooms it has. */
 	detail: string | null;
@@ -55,6 +56,7 @@ export const getCampusSpots = query(async (): Promise<CampusSpot[]> => {
 			return {
 				kind: 'building' as const,
 				href: `/map/buildings/${row.id}`,
+				version: row.version,
 				name: row.buildingName,
 				detail: inside ? `${inside} ${inside === 1 ? 'room' : 'rooms'}` : null,
 				category: row.buildingType === 'admin' ? 'Administrative' : 'Class building',
@@ -66,6 +68,7 @@ export const getCampusSpots = query(async (): Promise<CampusSpot[]> => {
 		...dorms.map((row) => ({
 			kind: 'dorm' as const,
 			href: `/map/dorms/${row.id}`,
+			version: row.version,
 			name: row.dormName,
 			detail: row.isUpManaged ? 'UP dorm' : 'Private dorm',
 			image: freePhoto('dorm', row.dormName, row.imageUrl),
@@ -77,6 +80,7 @@ export const getCampusSpots = query(async (): Promise<CampusSpot[]> => {
 		...places.map((row) => ({
 			kind: placeKind(row.category),
 			href: `/map/places/${row.id}`,
+			version: row.version,
 			name: row.name,
 			detail: placeDirectoryLabel(row.category),
 			image: freePhoto('place', row.name, row.imageUrl),
@@ -88,6 +92,7 @@ export const getCampusSpots = query(async (): Promise<CampusSpot[]> => {
 			return {
 				kind: student ? ('organization' as const) : ('office' as const),
 				href: `/map/organizations/${org.id}`,
+				version: org.version,
 				name: student ? displayOrgName(org.name) : org.name,
 				// Every row of the student list is one; only say so when it is not.
 				detail: org.category === 'student-org' ? null : orgCategoryLabel(org.category),

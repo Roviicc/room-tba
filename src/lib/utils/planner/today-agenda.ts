@@ -139,3 +139,10 @@ export function findNextClass(
 		(entry) => entry.startMin >= minutes
 	);
 }
+
+/** "4:00–5:00 PM", "10:00 AM–1:00 PM": the half of the day said once. */
+export function formatShortTimeRange(startMin: number, endMin: number): string {
+	const start = formatClock(startMin);
+	const end = formatClock(endMin);
+	return start.slice(-2) === end.slice(-2) ? `${start.slice(0, -3)}–${end}` : `${start}–${end}`;
+}

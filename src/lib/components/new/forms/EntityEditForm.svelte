@@ -36,23 +36,24 @@
 			if (await form.submit()) {
 				escapedActions.trigger();
 				toastStore.show(
-					remote.result?.published ? 'Saved.' : 'Contribution submitted, thank you!!!',
+					remote.result?.published ? 'Saved.' : 'Thanks, an editor will check it.',
 					'success'
 				);
 			} else {
-				toastStore.show('Contribution has some validation errors', 'error');
+				toastStore.show('Some fields need fixing', 'error');
 			}
 		} catch (e) {
 			toastStore.show(isHttpError(e) ? e.body.message : "Couldn't send your edit.", 'error');
 		}
 	})}
 	oninput={() => remote.validate()}
+	submitLabel={adminAuthStore.canPublish ? 'Save' : undefined}
 >
 	{#if adminAuthStore.isLoggedIn}
 		<Input {...remote.fields.meta.submitterName.as('hidden', adminAuthStore.displayName ?? '')} />
 	{:else}
 		<InputField>
-			<label for="contributor-name">What is your name?</label>
+			<label for="contributor-name">Your name</label>
 			<Input {...remote.fields.meta.submitterName.as('text')} id="contributor-name" />
 			<InputIssues issues={remote.fields.meta.submitterName.issues()} />
 		</InputField>

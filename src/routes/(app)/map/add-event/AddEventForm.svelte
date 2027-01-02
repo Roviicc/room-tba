@@ -7,6 +7,7 @@
 	import InputField from '#lib/components/new/forms/InputField.svelte';
 	import InputIssues from '#lib/components/new/forms/InputIssues.svelte';
 	import Textarea from '#lib/components/new/forms/Textarea.svelte';
+	import AddHeader from '../add/AddHeader.svelte';
 	import { addEvent } from '#lib/functions/events.remote.js';
 	import { instantToCampusInput } from '#lib/utils/event/event-time.js';
 	import { getAdminAuthStore, getMapStore, getToast } from '#lib/utils/context.js';
@@ -23,14 +24,10 @@
 	body.endsAt.set(end);
 </script>
 
-<div class="flex flex-col gap-3 p-6" {@attach () => map.startPickingPin()}>
-	<h2 class="text-2xl font-semibold">Add an event</h2>
-	<p class="text-sm text-neutral-700">
-		Tap the map where it happens. {adminAuthStore.canPublish
-			? 'It goes on the map right away.'
-			: 'Editors review it before it goes on the map.'}
-	</p>
+<div class="add" {@attach () => map.startPickingPin()}>
+	<AddHeader type="event" />
 	<Form
+		submitLabel={adminAuthStore.canPublish ? 'Add it' : undefined}
 		{...addEvent.enhance(async (form) => {
 			try {
 				if (!(await form.submit())) return toast.show('Some fields need fixing', 'error');
@@ -46,7 +43,7 @@
 			<Input {...meta.submitterName.as('hidden', adminAuthStore.displayName ?? '')} />
 		{:else}
 			<InputField>
-				<label for="submitter-name">What is your name?</label>
+				<label for="submitter-name">Your name</label>
 				<Input {...meta.submitterName.as('text')} id="submitter-name" />
 				<InputIssues issues={meta.submitterName.issues()} />
 			</InputField>
@@ -77,3 +74,10 @@
 		<InputIssues issues={body.lat.issues()} />
 	</Form>
 </div>
+
+<style>
+	.add {
+		display: grid;
+		gap: 0.75rem;
+	}
+</style>

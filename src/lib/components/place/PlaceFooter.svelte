@@ -2,7 +2,7 @@
 	import DesignIcon from '#lib/components/DesignIcon.svelte';
 	import EntityLastUpdated from '#lib/components/new/EntityLastUpdated.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
-	import { getAdminAuthStore, getModalStore } from '#lib/utils/context.js';
+	import { getAdminAuthStore, getContributeStore, getModalStore } from '#lib/utils/context.js';
 	import { getTransitMapPath } from '#lib/utils/route/route-links.js';
 
 	type Props = {
@@ -20,6 +20,12 @@
 
 	const modalStore = getModalStore();
 	const adminAuthStore = getAdminAuthStore();
+	const contribute = getContributeStore();
+
+	// Chosen in "Fix a place": its form opens with it.
+	$effect(() => {
+		if (contribute.fixNext && contribute.takeFix()) modalStore.openModal('modify-suggestion', edit);
+	});
 </script>
 
 <div class="actions">

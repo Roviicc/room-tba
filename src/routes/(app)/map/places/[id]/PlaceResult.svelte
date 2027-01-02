@@ -5,17 +5,17 @@
 	import PlaceFooter from '#lib/components/place/PlaceFooter.svelte';
 	import PlaceHeader from '#lib/components/place/PlaceHeader.svelte';
 	import PlacePhotos from '#lib/components/place/PlacePhotos.svelte';
+	import { suggester } from '#lib/utils/suggest.js';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Row from '#lib/components/ui/Row.svelte';
 	import { placeCategoryLabel } from '#lib/constants/content/categories/place.js';
 	import type { getPlaceById } from '#lib/functions/places.remote.js';
-	import { getModalStore } from '#lib/utils/context.js';
 	import { trailStopForPlace } from '#lib/utils/makiling-trail.js';
 	import { expandCampusAbbreviations } from '#lib/utils/place-facts.js';
 
 	const { place }: { place: Awaited<ReturnType<typeof getPlaceById>> } = $props();
 
-	const modalStore = getModalStore();
+	const suggest = suggester();
 	/** Hours too long for the line under the name get a row. */
 	const longHours = $derived((place.hours?.length ?? 0) > 60);
 	const trailStop = $derived(trailStopForPlace(place.name));
@@ -66,7 +66,14 @@
 					kind="soft"
 					size="small"
 					aria-label="Add opening hours"
-					onclick={() => modalStore.openModal('modify-suggestion', edit)}
+					onclick={() =>
+						suggest({
+							kind: 'hours',
+							entityType: 'place',
+							id: place.id,
+							version: place.version,
+							name: place.name
+						})}
 				>
 					Add
 				</Button>

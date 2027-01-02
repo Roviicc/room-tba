@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { isHttpError, type RemoteForm } from '@sveltejs/kit';
-	import type { Snippet } from 'svelte';
+	import { type Snippet, untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -10,7 +10,8 @@
 	import InputField from '#lib/components/new/forms/InputField.svelte';
 	import InputIssues from '#lib/components/new/forms/InputIssues.svelte';
 	import { getAdminAuthStore, getMapStore, getToast } from '#lib/utils/context.js';
-	import { ADD_LABELS, type AddType } from './types.js';
+	import AddHeader from './AddHeader.svelte';
+	import type { AddType } from './types.js';
 
 	interface Props {
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -27,24 +28,24 @@
 </script>
 
 <div
-	class="flex flex-col gap-3 p-6 pt-3"
+	class="add"
 	{@attach pin
 		? () => {
 				const stop = map.startPickingPin();
 				// Opened from a spot on the map: the pin starts there.
-				const at = parseSpot(page.url.searchParams.get('at'));
-				if (at) map.pickPin({ lat: at.lat, lng: at.lon });
+				untrack(() => {
+					const at = parseSpot(page.url.searchParams.get('at'));
+					if (!at) return;
+					map.pickPin({ lat: at.lat, lng: at.lon });
+					map.centerMarker([at.lon, at.lat]);
+				});
 				return stop;
 			}
 		: undefined}
 >
-	<h2 class="text-2xl font-semibold">Add a {ADD_LABELS[type].toLowerCase()}</h2>
-	<p class="text-sm text-neutral-700">
-		{pin ? 'Tap the map where it is. ' : ''}{adminAuthStore.canPublish
-			? 'It goes on the map right away.'
-			: 'Editors review it before it goes on the map.'}
-	</p>
+	<AddHeader {type} {pin} />
 	<Form
+		submitLabel={adminAuthStore.canPublish ? 'Add it' : undefined}
 		{...remote.enhance(async (form) => {
 			try {
 				if (!(await form.submit())) return toast.show('Some fields need fixing', 'error');
@@ -60,7 +61,7 @@
 			<Input {...remote.fields.meta.submitterName.as('hidden', adminAuthStore.displayName ?? '')} />
 		{:else}
 			<InputField>
-				<label for="submitter-name">What is your name?</label>
+				<label for="submitter-name">Your name</label>
 				<Input {...remote.fields.meta.submitterName.as('text')} id="submitter-name" />
 				<InputIssues issues={remote.fields.meta.submitterName.issues()} />
 			</InputField>
@@ -75,3 +76,10 @@
 		{/if}
 	</Form>
 </div>
+
+<style>
+	.add {
+		display: grid;
+		gap: 0.75rem;
+	}
+</style>

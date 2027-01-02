@@ -20,9 +20,11 @@
 		children?: Snippet;
 		/** Phones: how much of the screen the closed sheet may take. */
 		peekRatio?: number;
+		/** Where pulling it down leads. */
+		closesTo?: string;
 	};
 
-	let { children, peekRatio = 0.48 }: Props = $props();
+	let { children, peekRatio = 0.48, closesTo }: Props = $props();
 
 	const sheet = getSheetStore();
 	let contentEl = $state<HTMLElement | null>(null);
@@ -37,7 +39,7 @@
 		sheet.collapse();
 	});
 
-	const dismiss = () => void goto(resolve('map'));
+	const dismiss = () => void goto(closesTo ?? resolve('map'));
 
 	const reducedMotion = new MediaQuery('(prefers-reduced-motion: reduce)');
 	/** Wider screens, and phones held sideways, show a card on the left. */

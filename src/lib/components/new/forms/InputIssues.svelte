@@ -8,12 +8,15 @@
 	} = $props();
 </script>
 
-<div class="text-red-600">
-	{#if issues}
-		{#each issues as issue (issue.path)}
-			<p>
-				{issue.message}
-			</p>
-		{/each}
-	{/if}
-</div>
+{#each issues ?? [] as issue (issue.path)}
+	<p role="alert">{issue.message}</p>
+{/each}
+
+<style>
+	p {
+		color: var(--theme-danger-text, var(--theme-accent-text));
+		font-size: 0.875rem;
+		font-weight: 600;
+		line-height: 1.3;
+	}
+</style>

@@ -19,7 +19,7 @@
 			{...body.buildingId.as('number')}
 			value={body.buildingId.value() ?? ''}
 			id="room-building"
-			class="border border-neutral-300 px-3 py-2"
+			class="form-control"
 		>
 			<option value="" disabled>Pick one</option>
 			{#each buildings as building (building.id)}

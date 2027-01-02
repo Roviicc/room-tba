@@ -87,6 +87,9 @@
 		<UIMap />
 		{#if view === 'screen'}
 			<div class="page">{@render children()}</div>
+		{:else if view === 'model'}
+			<Search />
+			{@render children()}
 		{:else}
 			<Search />
 			{#if view === 'place'}

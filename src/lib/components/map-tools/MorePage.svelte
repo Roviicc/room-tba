@@ -59,7 +59,7 @@
 		spots.filter((spot) => spot.kind === PINNED[filter.id]).length}
 	{@render list(Object.fromEntries(filters.map((filter) => [filter.id, count(filter)])))}
 </svelte:boundary>
-<Button kind="secondary" href="/map/add">
+<Button kind="secondary" onclick={() => mapToolsStore.show('contribute')}>
 	{#snippet icon()}<DesignIcon name="edit" />{/snippet}
 	Help improve the map
 </Button>

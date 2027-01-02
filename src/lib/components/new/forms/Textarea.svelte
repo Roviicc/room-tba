@@ -4,4 +4,4 @@
 	const props: HTMLTextareaAttributes = $props();
 </script>
 
-<textarea {...props} class="border border-neutral-300 p-3" rows="12"></textarea>
+<textarea rows="4" {...props} class="form-control"></textarea>

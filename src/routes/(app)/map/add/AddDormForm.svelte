@@ -16,11 +16,7 @@
 	</InputField>
 	<InputField>
 		<label for="dorm-gender">Who can stay</label>
-		<select
-			{...body.gender.as('select')}
-			id="dorm-gender"
-			class="border border-neutral-300 px-3 py-2"
-		>
+		<select {...body.gender.as('select')} id="dorm-gender" class="form-control">
 			<option value="" disabled selected>Pick one</option>
 			<option value="Male">Male</option>
 			<option value="Female">Female</option>

@@ -17,6 +17,8 @@ import { FIELD_LABELS } from './diff';
 import { isOpenProposalStatus, type PendingProposalRow } from './pending-proposals';
 
 export type StoredProposalRef = {
+	/** When it went out, in milliseconds. */
+	sentAt?: number;
 	id: number;
 	entityType: ProposalEntityType;
 	entityId: number;
@@ -113,6 +115,7 @@ export async function loadOpenPendingProposals(options?: {
 						status: string;
 						entityLabel?: string;
 						adminNote?: string | null;
+						createdAt?: string;
 					}>;
 				};
 				return (data.proposals ?? [])
@@ -125,7 +128,8 @@ export async function loadOpenPendingProposals(options?: {
 								entityId: p.entityId,
 								status: p.status,
 								entityLabel: p.entityLabel ?? `${p.entityType} #${p.id}`,
-								adminNote: p.adminNote ?? null
+								adminNote: p.adminNote ?? null,
+								...(p.createdAt ? { sentAt: Date.parse(p.createdAt) } : {})
 							}) satisfies PendingProposalRow
 					);
 			}
@@ -134,9 +138,23 @@ export async function loadOpenPendingProposals(options?: {
 		}
 	}
 
-	const open = readStoredProposals().filter((ref) => isOpenProposalStatus(ref.status));
-	const rows = await Promise.all(
-		open.map(async (ref) => {
+	const rows = await readProposalRows(
+		readStoredProposals().filter((ref) => isOpenProposalStatus(ref.status))
+	);
+	return rows.filter((row) => isOpenProposalStatus(row.status));
+}
+
+/** What this device sent that is on the map now. */
+export async function loadApprovedProposals(): Promise<PendingProposalRow[]> {
+	const rows = await readProposalRows(
+		readStoredProposals().filter((ref) => ref.status !== 'withdrawn')
+	);
+	return rows.filter((row) => row.status === 'approved');
+}
+
+function readProposalRows(refs: StoredProposalRef[]): Promise<PendingProposalRow[]> {
+	return Promise.all(
+		refs.map(async (ref) => {
 			const summary = await fetchPublicProposalSummary(ref.id);
 			return {
 				...ref,
@@ -146,7 +164,6 @@ export async function loadOpenPendingProposals(options?: {
 			} satisfies PendingProposalRow;
 		})
 	);
-	return rows.filter((row) => isOpenProposalStatus(row.status));
 }
 
 export function summarizeProposalPatch(
@@ -548,7 +565,8 @@ export async function submitEntityProposal(input: {
 			id: proposal.id,
 			entityType: input.entityType,
 			entityId: input.entityId,
-			status: proposal.status
+			status: proposal.status,
+			sentAt: Date.now()
 		};
 		rememberProposal(ref);
 		return { ok: true, proposal: ref };

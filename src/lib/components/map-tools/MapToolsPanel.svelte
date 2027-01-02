@@ -1,7 +1,7 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { type ComponentProps, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { afterNavigate } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { page as route } from '$app/state';
 	import DesignIcon from '#lib/components/DesignIcon.svelte';
 	import EntitySkeleton from '#lib/components/EntitySkeleton.svelte';
@@ -11,17 +11,22 @@
 	import PanelHeader from '#lib/components/ui/PanelHeader.svelte';
 	import type { MapPanelPage } from '#lib/stores/new/map/map-stores.svelte.js';
 	import {
+		getContributeStore,
 		getMapToolsStore,
 		getMeasureRouteStore,
 		getTravelTimeStore
 	} from '#lib/utils/context.js';
 	import { mapView } from '#lib/utils/map/map-filters.js';
+	import HelpPage from '#lib/components/contribute/HelpPage.svelte';
+	import SuggestionsPage from '#lib/components/contribute/SuggestionsPage.svelte';
+	import SuggestPage from '#lib/components/contribute/SuggestPage.svelte';
 	import CameraPage from './CameraPage.svelte';
 	import GroupPage from './GroupPage.svelte';
 	import LayersPage from './LayersPage.svelte';
 	import MeasurePage from './MeasurePage.svelte';
 	import MorePage from './MorePage.svelte';
 	import PinKeyPage from './PinKeyPage.svelte';
+	import PlacePicker from './PlacePicker.svelte';
 	import ToolsPage from './ToolsPage.svelte';
 	import WalkingPage from './WalkingPage.svelte';
 
@@ -33,6 +38,7 @@
 	let { tilted }: { tilted: boolean } = $props();
 
 	const mapToolsStore = getMapToolsStore();
+	const contributeStore = getContributeStore();
 	const travelTime = getTravelTimeStore();
 	const measure = getMeasureRouteStore();
 	const phone = new MediaQuery('max-width: 47.99rem');
@@ -48,29 +54,48 @@
 		walking: 'Walking time',
 		measure: 'Measure a route',
 		hotlines: 'Emergency hotlines',
+		contribute: 'Help improve the map',
+		fix: 'Fix a place',
+		'photo-of': 'Add a photo',
+		suggest: 'Suggest a change',
+		suggestions: 'My suggestions',
 		group: 'Places close together'
 	};
-	const detail = $derived(
-		mapToolsStore.page === 'hotlines'
-			? 'These numbers work even when you’re offline'
-			: mapToolsStore.page !== 'camera'
-				? undefined
-				: mouse.current
+	const detail = $derived.by(() => {
+		switch (mapToolsStore.page) {
+			case 'camera':
+				return mouse.current
 					? 'Or hold the right mouse button and drag'
-					: 'Or use two fingers on the map'
-	);
+					: 'Or use two fingers on the map';
+			case 'hotlines':
+				return 'These numbers work even when you’re offline';
+			case 'contribute':
+				return 'No account needed. Most take a minute.';
+			case 'fix':
+				return 'Which one is wrong?';
+			case 'photo-of':
+				return 'Of which place?';
+			default:
+				return undefined;
+		}
+	});
 	const BACK: Partial<Record<MapPanelPage, MapPanelPage>> = {
 		pins: 'layers',
 		tools: 'layers',
 		classes: 'layers',
 		camera: 'tools',
-		hotlines: 'more'
+		hotlines: 'more',
+		contribute: 'more',
+		fix: 'contribute',
+		'photo-of': 'contribute'
 	};
 	/** These change their title as they go. */
-	const ownHeader = $derived(['walking', 'measure'].includes(mapToolsStore.page));
+	const ownHeader = $derived(
+		['walking', 'measure', 'suggest', 'suggestions'].includes(mapToolsStore.page)
+	);
 	/** Tools sit where the next class does, unless a page is open there. */
 	const onLeft = $derived(
-		['tools', 'camera', 'walking', 'measure', 'hotlines'].includes(mapToolsStore.page) &&
+		!['layers', 'pins', 'classes', 'more', 'group'].includes(mapToolsStore.page) &&
 			mapView(route.route.id) === 'home'
 	);
 
@@ -121,6 +146,20 @@
 	function close() {
 		mapToolsStore.close();
 		opener?.focus({ preventScroll: true });
+	}
+
+	function addPhoto(place: Parameters<ComponentProps<typeof PlacePicker>['onpick']>[0]) {
+		contributeStore.target = {
+			kind: 'photo',
+			entityType: place.kind === 'dorm' ? 'dorm' : 'building',
+			id: Number(place.href.split('/').at(-1)),
+			version: place.version,
+			name: place.name,
+			imageUrl: place.image,
+			at: { lat: place.lat, lng: place.lon }
+		};
+		contributeStore.fromHub = true;
+		mapToolsStore.show('suggest');
 	}
 
 	function onPointerDown(event: PointerEvent) {
@@ -179,6 +218,25 @@
 					<CameraPage {tilted} />
 				{:else if page === 'hotlines'}
 					<HotlineList />
+				{:else if page === 'contribute'}
+					<HelpPage />
+				{:else if page === 'fix'}
+					<PlacePicker
+						all
+						onpick={(place) => {
+							close();
+							contributeStore.fixNext = true;
+							void goto(place.href);
+						}}
+					/>
+				{:else if page === 'photo-of'}
+					<PlacePicker all onpick={addPhoto} />
+				{:else if page === 'suggest' && contributeStore.target}
+					{#key contributeStore.target}
+						<SuggestPage target={contributeStore.target} onclose={close} />
+					{/key}
+				{:else if page === 'suggestions'}
+					<SuggestionsPage onclose={close} />
 				{:else if page === 'group'}
 					<GroupPage />
 				{:else if page === 'walking'}

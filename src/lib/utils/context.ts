@@ -33,6 +33,7 @@ import type MapEditStore from '#lib/stores/new/editor/MapEditStore.svelte.ts';
 import type MapTypeStore from '#lib/stores/new/map/MapTypeStore.svelte.ts';
 import type ThemeStore from '#lib/stores/new/ui/ThemeStore.svelte.ts';
 import type DirectionsStore from '#lib/stores/new/map/DirectionsStore.svelte.ts';
+import type ContributeStore from '#lib/stores/new/editor/ContributeStore.svelte.ts';
 import type JeepStore from '#lib/stores/new/map/JeepStore.svelte.ts';
 import type LayersStore from '#lib/stores/new/map/LayersStore.svelte.ts';
 import type SheetStore from '#lib/stores/new/ui/SheetStore.svelte.ts';
@@ -99,6 +100,7 @@ export const [getSavedPlacesStore, initSavedPlacesStore] = createContext<SavedPl
 export const [getMapEditStore, initMapEditStore] = createContext<MapEditStore>();
 export const [getThemeStore, initThemeStore] = createContext<ThemeStore>();
 export const [getDirectionsStore, initDirectionsStore] = createContext<DirectionsStore>();
+export const [getContributeStore, initContributeStore] = createContext<ContributeStore>();
 export const [getJeepStore, initJeepStore] = createContext<JeepStore>();
 export const [getLayersStore, initLayersStore] = createContext<LayersStore>();
 export const [getSheetStore, initSheetStore] = createContext<SheetStore>();

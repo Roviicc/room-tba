@@ -53,6 +53,8 @@ export function classSuggestions(course: string, rows: ClassRow[]) {
 		id: row.id,
 		value: [row.courseCode, row.section].filter(Boolean).join(' '),
 		roomId: row.roomId,
+		courseCode: row.courseCode,
+		section: row.section,
 		secondary:
 			[row.roomCode ?? noRoomNeededLabel(row.type) ?? 'No room listed', row.schedule?.[0]]
 				.filter(Boolean)

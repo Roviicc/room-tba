@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
+	courseHref,
+	groupByLecture,
 	groupClassesByOffering,
 	parentLectureCandidates,
 	parentLectureSection
@@ -116,5 +118,45 @@ describe('groupClassesByOffering', () => {
 		expect(groups.map((group) => group.section).sort()).toEqual(['WX1R', 'WX2R']);
 		const wx1r = groups.find((g) => g.section === 'WX1R');
 		expect(wx1r?.sections.map((s) => `${s.section}/${s.type}`)).toEqual(['WX/LEC', 'WX1R/RCT']);
+	});
+});
+
+describe('groupByLecture', () => {
+	const row = (id: number, section: string, type: string, schedule: string) =>
+		({
+			id,
+			courseCode: 'CMSC 12',
+			courseTitle: 'Foundations',
+			section,
+			type,
+			schedule: [schedule],
+			roomCode: null,
+			termId: 1
+		}) as unknown as ClassMapValue;
+
+	test('puts each lab under its lecture, in natural order', () => {
+		const units = groupByLecture([
+			row(1, 'Y', 'LEC', 'TTh 04:00PM-05:00PM'),
+			row(2, 'G-10L', 'LAB', 'F 01:00PM-04:00PM'),
+			row(3, 'G', 'LEC', 'WF 04:00PM-05:00PM'),
+			row(4, 'G-2L', 'LAB', 'T 01:00PM-04:00PM'),
+			row(4, 'G-2L', 'LAB', 'T 01:00PM-04:00PM')
+		]);
+		expect(units.map((unit) => unit.section)).toEqual(['G', 'Y']);
+		expect(units[0]?.choices.map((choice) => choice.section)).toEqual(['G-2L', 'G-10L']);
+		expect(units[0]?.choices[0]?.rows).toHaveLength(1);
+	});
+
+	test('a lab without its lecture in the list stands alone', () => {
+		const units = groupByLecture([row(1, 'Z-1L', 'LAB', 'M 07:00AM-10:00AM')]);
+		expect(units).toHaveLength(1);
+		expect(units[0]?.main).toHaveLength(1);
+	});
+});
+
+describe('courseHref', () => {
+	test('leads to a course, or to one of its sections', () => {
+		expect(courseHref('CMSC 12')).toBe('/map/classes?course=CMSC+12');
+		expect(courseHref('CMSC 12', 'G-2L')).toBe('/map/classes?course=CMSC+12&section=G-2L');
 	});
 });
